@@ -1,0 +1,6 @@
+<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
+  <rect width="400" height="300" fill="#dcfce7"/>
+  <polygon points="150,210 250,210 230,110 170,110" fill="#16a34a"/>
+  <rect x="160" y="120" width="80" height="60" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="4"/>
+  <text x="200" y="255" font-family="system-ui, sans-serif" font-size="20" fill="#166534" text-anchor="middle">Phone Stand</text>
+</svg>

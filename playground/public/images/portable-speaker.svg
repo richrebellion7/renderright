@@ -1,0 +1,6 @@
+<svg width="400" height="300" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
+  <rect width="400" height="300" fill="#fef3c7"/>
+  <rect x="130" y="90" width="140" height="120" rx="20" fill="#d97706"/>
+  <circle cx="200" cy="150" r="35" fill="#fef3c7"/>
+  <text x="200" y="255" font-family="system-ui, sans-serif" font-size="20" fill="#92400e" text-anchor="middle">Portable Speaker</text>
+</svg>
