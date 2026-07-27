@@ -1,0 +1,9 @@
+{
+  "name": "renderright",
+  "description": "RenderRight: an autonomous visual-bug detection and repair system, developed against the Lumen Playground fixture app.",
+  "private": true,
+  "workspaces": [
+    "playground",
+    "core"
+  ]
+}
