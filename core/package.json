@@ -9,6 +9,9 @@
     "test": "vitest run",
     "start": "tsx src/cli/index.ts"
   },
+  "dependencies": {
+    "playwright": "^1.49.1"
+  },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "typescript": "^5.7.2",
