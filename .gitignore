@@ -6,3 +6,6 @@ core/dist
 
 # Run logs
 core/logs/
+
+# Captured run screenshots — run artifacts, not source
+core/screenshots/
