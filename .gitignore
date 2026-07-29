@@ -1,0 +1,8 @@
+# Workspace-hoisted dependencies
+node_modules
+
+# Build output
+core/dist
+
+# Run logs
+core/logs/
