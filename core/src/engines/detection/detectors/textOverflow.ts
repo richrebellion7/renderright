@@ -1,0 +1,46 @@
+import type { DetectedIssue, RunCapture } from '../../../types/index.js';
+import type { Detector } from '../types.js';
+import { CONFIDENCE_SATURATION_RATIO, MIN_OVERFLOW_PX, confidenceFromOverflowRatio } from '../confidence.js';
+import { exceedsNoiseFloor, measureOverflow } from '../shared/overflowMeasurement.js';
+
+function routeSlug(route: string): string {
+  return route === '/' ? 'home' : route.replace(/^\//, '').replace(/\//g, '-');
+}
+
+function isH3Element(selector: string): boolean {
+  return selector.startsWith('h3:');
+}
+
+export const textOverflowDetector: Detector = {
+  type: 'text-overflow',
+  detect(capture: RunCapture): DetectedIssue[] {
+    const issues: DetectedIssue[] = [];
+    let index = 0;
+
+    for (const element of capture.elements) {
+      if (!isH3Element(element.selector)) continue;
+
+      const measurement = measureOverflow(element.scrollWidth, element.clientWidth);
+
+      if (exceedsNoiseFloor(measurement, MIN_OVERFLOW_PX)) {
+        issues.push({
+          id: `issue-text-overflow-${routeSlug(capture.route)}-${capture.viewport}-${index}`,
+          type: 'text-overflow',
+          route: capture.route,
+          viewport: capture.viewport,
+          elementSelector: element.selector,
+          geometryEvidence: {
+            scrollWidth: measurement.scrollWidth,
+            clientWidth: measurement.clientWidth,
+            overflowPx: measurement.overflowPx,
+          },
+          confidence: confidenceFromOverflowRatio(measurement.overflowRatio, CONFIDENCE_SATURATION_RATIO),
+        });
+      }
+
+      index += 1;
+    }
+
+    return issues;
+  },
+};

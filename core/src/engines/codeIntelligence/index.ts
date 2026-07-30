@@ -17,7 +17,7 @@ const LOCATIONS_BY_ISSUE_TYPE: Record<DetectedIssue['type'], CodeLocation> = {
     confidence: 0.93,
     resolutionMethod: 'ripgrep',
   },
-  'flex-overlap': {
+  'horizontal-overflow': {
     filePath: 'playground/src/components/FeatureBadges.tsx',
     lineRange: [6, 6],
     matchedClassNames: ['flex', 'gap-2', 'px-4', 'py-2'],
@@ -30,7 +30,7 @@ const LOCATIONS_BY_ISSUE_TYPE: Record<DetectedIssue['type'], CodeLocation> = {
 export async function locateCode(group: IssueGroup, allIssues: DetectedIssue[]): Promise<CodeLocation> {
   const issue = allIssues.find((candidate) => group.issueIds.includes(candidate.id));
   if (!issue) {
-    return { ...LOCATIONS_BY_ISSUE_TYPE['flex-overlap'], confidence: 0, resolutionMethod: 'fallback-lookup' };
+    return { ...LOCATIONS_BY_ISSUE_TYPE['horizontal-overflow'], confidence: 0, resolutionMethod: 'fallback-lookup' };
   }
   return LOCATIONS_BY_ISSUE_TYPE[issue.type];
 }
