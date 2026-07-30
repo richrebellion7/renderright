@@ -49,7 +49,7 @@ export interface RunCapture {
  */
 export interface DetectedIssue {
   id: string;
-  type: 'missing-image' | 'text-overflow' | 'flex-overlap';
+  type: 'missing-image' | 'text-overflow' | 'horizontal-overflow';
   route: string;
   viewport: string;
   elementSelector: string;
