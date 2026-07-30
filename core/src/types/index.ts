@@ -43,9 +43,15 @@ export interface RunCapture {
 }
 
 /**
- * A single confirmed visual defect. Produced by the Detection engine (geometry
- * analysis, optionally corroborated by a vision pass); consumed by the Planner to
- * form IssueGroups and by CodeIntelligence/Repair to locate and fix the underlying code.
+ * A single confirmed visual defect as observed in one route+viewport capture — not a
+ * deduplicated logical defect. The same underlying defect commonly produces multiple
+ * DetectedIssues (e.g. the same overflowing element observed at both mobile and
+ * desktop, or on multiple routes); correlating those into one logical defect is the
+ * Planner's job (see IssueGroup), not Detection's — Detection has no code-level or
+ * semantic basis for deciding two observations share a root cause, only geometry.
+ * Produced by the Detection engine (geometry analysis, optionally corroborated by a
+ * vision pass); consumed by the Planner to form IssueGroups and by
+ * CodeIntelligence/Repair to locate and fix the underlying code.
  */
 export interface DetectedIssue {
   id: string;
