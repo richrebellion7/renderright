@@ -1,24 +1,33 @@
-import type { DetectedIssue, IssueGroup, RepairPlan, RunCapture, RunState, RunSummary } from '../types/index.js';
+import type {
+  DetectedIssue,
+  IssueGroup,
+  LocationResolutionResult,
+  RepairPlan,
+  RunState,
+  RunSummary,
+} from '../types/index.js';
 import { RunLogger } from './runLogger.js';
 import { captureBaseline } from '../engines/screenshot/index.js';
 import { detectIssues } from '../engines/detection/index.js';
 import { planRepairs } from '../engines/detection/planner.js';
-import { locateCode } from '../engines/codeIntelligence/index.js';
+import { locateAll } from '../engines/codeIntelligence/index.js';
 import { proposePatch } from '../engines/repair/index.js';
 import { reviewPatch } from '../engines/repair/reviewer.js';
 import { verifyPatch } from '../engines/verification/index.js';
 import { generatePr } from '../engines/github/index.js';
 
 /**
- * Test-only failure injection, threaded from a Vitest test down into the reviewer
- * or verification stub for a single targeted IssueGroup. Never set by the CLI —
- * production runs always leave this undefined.
+ * Test-only failure injection, threaded from a Vitest test down into the reviewer or
+ * verification stub for a single targeted IssueGroup, or applied by the orchestrator
+ * itself to simulate a LOCATING resolution failure for every issue of a given type
+ * (real AST resolution against the live Playground never actually fails, so this is
+ * the only way to exercise the LOCATING -> FAILED_ISSUE edge deterministically). Never
+ * set by the CLI — production runs always leave this undefined.
  */
 export interface RunPipelineOptions {
-  testOnlyFailure?: {
-    issueGroupId: string;
-    stage: 'reviewer' | 'verification';
-  };
+  testOnlyFailure?:
+    | { issueGroupId: string; stage: 'reviewer' | 'verification' }
+    | { stage: 'locating'; issueType: DetectedIssue['type'] };
 }
 
 /** What a single IssueGroup's journey through REPAIRING/REVIEWING/VERIFYING resolved to. */
@@ -46,37 +55,32 @@ function transition(
 }
 
 /**
- * Drives a single IssueGroup through LOCATING -> REPAIRING -> REVIEWING -> VERIFYING,
- * retrying REPAIRING (shared counter, max 2 retries) on reviewer rejection or
- * verification failure, and degrading to FAILED_ISSUE once retries are exhausted.
+ * Drives a single already-located IssueGroup through REPAIRING -> REVIEWING ->
+ * VERIFYING, retrying REPAIRING (shared counter, max 2 retries) on reviewer rejection
+ * or verification failure, and degrading to FAILED_ISSUE once retries are exhausted.
+ * LOCATING no longer happens here (Milestone 6) — it's a top-level, single-pass,
+ * non-retry-eligible step that runs once for the whole run, before PLANNING; every
+ * group this function receives already carries its resolved codeLocation.
  */
 async function processIssueGroup(
   group: IssueGroup,
-  allIssues: DetectedIssue[],
-  captures: RunCapture[],
   logger: RunLogger,
   incomingState: RunState,
   options: RunPipelineOptions,
 ): Promise<{ finalState: RunState; outcome: GroupOutcome }> {
   let currentState = incomingState;
-  const codeLocation = await locateCode(group, allIssues, captures);
-  currentState = transition(logger, currentState, 'REPAIRING', 'LOCATE_COMPLETE', {
-    groupId: group.id,
-    codeLocation,
-  });
-
   let retriesUsed = 0;
   let revisionInstruction: string | undefined;
 
   while (true) {
-    const patch = await proposePatch(group, codeLocation, revisionInstruction);
+    const patch = await proposePatch(group, group.codeLocation, revisionInstruction);
     currentState = transition(logger, currentState, 'REVIEWING', 'PATCH_PROPOSED', {
       groupId: group.id,
       patch,
     });
 
     const forceReject =
-      options.testOnlyFailure?.issueGroupId === group.id && options.testOnlyFailure.stage === 'reviewer';
+      options.testOnlyFailure?.stage === 'reviewer' && options.testOnlyFailure.issueGroupId === group.id;
     const reviewResult = await reviewPatch(patch, group, { forceReject });
 
     if (!reviewResult.approved) {
@@ -102,7 +106,7 @@ async function processIssueGroup(
     currentState = transition(logger, currentState, 'VERIFYING', 'REVIEW_APPROVED', { groupId: group.id });
 
     const forceFail =
-      options.testOnlyFailure?.issueGroupId === group.id && options.testOnlyFailure.stage === 'verification';
+      options.testOnlyFailure?.stage === 'verification' && options.testOnlyFailure.issueGroupId === group.id;
     const verificationResult = await verifyPatch(patch, group, { forceFail });
 
     if (verificationResult.passed) {
@@ -135,9 +139,10 @@ async function processIssueGroup(
 }
 
 function buildSummary(
-  issues: DetectedIssue[],
+  totalIssuesDetected: number,
   plan: RepairPlan,
   groupOutcomes: Map<string, GroupOutcome>,
+  unresolvedIssueIds: string[],
   prResult: RunSummary['prResult'],
 ): RunSummary {
   const outcomes = [...groupOutcomes.values()];
@@ -148,22 +153,31 @@ function buildSummary(
     .map(([groupId]) => groupId);
 
   return {
-    totalIssuesDetected: issues.length,
+    totalIssuesDetected,
     totalGroups: plan.groups.length,
     repairedCount: verifiedCount,
     verifiedCount,
     failedCount,
     failedIssueGroupIds,
+    unresolvedIssueIds,
     prResult,
   };
 }
 
 /**
- * Runs the full RenderRight pipeline end-to-end against stub engines:
- * INITIALIZING -> CAPTURING_BASELINE -> DETECTING -> PLANNING -> (per group:
- * LOCATING -> REPAIRING -> REVIEWING -> VERIFYING -> VERIFIED | FAILED_ISSUE) ->
+ * Runs the full RenderRight pipeline end-to-end: INITIALIZING -> CAPTURING_BASELINE ->
+ * DETECTING -> LOCATING (batch, single-pass, non-retry-eligible) -> PLANNING -> (per
+ * group: REPAIRING -> REVIEWING -> VERIFYING -> VERIFIED | FAILED_ISSUE) ->
  * PR_GENERATION -> COMPLETE, or ERROR if any step throws unexpectedly. Always
  * terminates at COMPLETE or ERROR — never hangs, never loops indefinitely.
+ *
+ * Milestone 6: LOCATING moved from a per-group, post-Planning step to a top-level,
+ * pre-Planning batch step, because Planning's grouping algorithm needs every issue's
+ * resolved location before it can group anything. An issue LOCATING can't resolve
+ * transitions directly to FAILED_ISSUE (recorded in RunSummary.unresolvedIssueIds) and
+ * never becomes part of any IssueGroup — this doesn't block any other issue or group,
+ * and a run where every issue is unresolved still completes normally with an empty
+ * RepairPlan.
  */
 export async function runPipeline(options: RunPipelineOptions = {}): Promise<RunResult> {
   const logger = new RunLogger();
@@ -178,10 +192,59 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
     });
     const issues = await detectIssues(captures);
 
-    currentState = transition(logger, currentState, 'PLANNING', 'DETECTION_COMPLETE', {
+    currentState = transition(logger, currentState, 'LOCATING', 'DETECTION_COMPLETE', {
       issueCount: issues.length,
     });
-    const plan = await planRepairs(issues);
+    const issuesById = new Map(issues.map((issue) => [issue.id, issue]));
+    const rawLocationResults = await locateAll(issues, captures);
+    // Test-only: force every issue of a given type to a simulated LOCATING failure.
+    // Real AST resolution against the live Playground never actually fails, so this is
+    // the only way to deterministically exercise the LOCATING -> FAILED_ISSUE edge.
+    const locationResults: LocationResolutionResult[] = rawLocationResults.map((result) => {
+      if (
+        options.testOnlyFailure?.stage === 'locating' &&
+        issuesById.get(result.issueId)?.type === options.testOnlyFailure.issueType
+      ) {
+        return {
+          issueId: result.issueId,
+          status: 'unresolved',
+          reason: `Simulated LOCATING failure (test-only injection) for issue type "${options.testOnlyFailure.issueType}".`,
+        };
+      }
+      return result;
+    });
+
+    const unresolvedIssueIds: string[] = [];
+    const resolvedResults: Extract<LocationResolutionResult, { status: 'resolved' }>[] = [];
+    for (const result of locationResults) {
+      if (result.status === 'unresolved') {
+        // Independent per-issue edge, fired directly off LOCATING — an unresolved issue
+        // never becomes part of any IssueGroup and never blocks any other issue.
+        transition(logger, 'LOCATING', 'FAILED_ISSUE', 'LOCATION_UNRESOLVED', {
+          issueId: result.issueId,
+          reason: result.reason,
+        });
+        unresolvedIssueIds.push(result.issueId);
+      } else {
+        resolvedResults.push(result);
+      }
+    }
+
+    currentState = transition(logger, currentState, 'PLANNING', 'LOCATING_COMPLETE', {
+      resolvedCount: resolvedResults.length,
+      unresolvedCount: unresolvedIssueIds.length,
+    });
+    const plan = await planRepairs(issues, resolvedResults);
+
+    // The plan's groups/conflicts/rationale aren't consumed by anything downstream yet
+    // (informational/audit output for now), but must still be logged rather than
+    // silently discarded.
+    currentState = transition(logger, currentState, 'PLANNING', 'PLAN_COMPLETE', {
+      groupCount: plan.groups.length,
+      repairOrder: plan.repairOrder,
+      conflicts: plan.conflicts,
+      rationale: plan.rationale,
+    });
 
     const groupOutcomes = new Map<string, GroupOutcome>();
 
@@ -191,8 +254,8 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
         throw new Error(`RepairPlan.repairOrder references unknown group id: ${groupId}`);
       }
 
-      currentState = transition(logger, currentState, 'LOCATING', 'GROUP_START', { groupId: group.id });
-      const result = await processIssueGroup(group, issues, captures, logger, currentState, options);
+      currentState = transition(logger, currentState, 'REPAIRING', 'GROUP_START', { groupId: group.id });
+      const result = await processIssueGroup(group, logger, currentState, options);
       currentState = result.finalState;
       groupOutcomes.set(group.id, result.outcome);
     }
@@ -206,7 +269,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
 
     return {
       finalState: currentState,
-      summary: buildSummary(issues, plan, groupOutcomes, prResult),
+      summary: buildSummary(issues.length, plan, groupOutcomes, unresolvedIssueIds, prResult),
       logFilePath: logger.getLogFilePath(),
     };
   } catch (error) {
@@ -221,6 +284,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
         verifiedCount: 0,
         failedCount: 0,
         failedIssueGroupIds: [],
+        unresolvedIssueIds: [],
         prResult: null,
       },
       logFilePath: logger.getLogFilePath(),

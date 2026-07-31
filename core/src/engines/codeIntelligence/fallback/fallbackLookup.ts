@@ -19,6 +19,7 @@ const FALLBACK_TABLE: Record<DetectedIssue['type'], Omit<CodeLocation, 'issueId'
         filePath: 'playground/src/data/products.ts',
         lineRange: [10, 53],
         description: 'Fallback: approximate location of the products array in products.ts (AST lookup failed).',
+        primary: false,
       },
       {
         role: 'template',
@@ -26,6 +27,7 @@ const FALLBACK_TABLE: Record<DetectedIssue['type'], Omit<CodeLocation, 'issueId'
         lineRange: [11, 15],
         description: 'Fallback: approximate location of the <img> element in ProductCard.tsx (AST lookup failed).',
         matchedClassNames: ['w-full', 'h-48', 'object-cover', 'rounded-t-lg'],
+        primary: true,
       },
     ],
     componentHierarchy: [
@@ -47,6 +49,7 @@ const FALLBACK_TABLE: Record<DetectedIssue['type'], Omit<CodeLocation, 'issueId'
         lineRange: [18, 18],
         description: 'Fallback: approximate location of the <h3> element in ProductCard.tsx (AST lookup failed).',
         matchedClassNames: ['whitespace-nowrap', 'text-base', 'font-semibold', 'text-neutral-900'],
+        primary: true,
       },
     ],
     componentHierarchy: [
@@ -68,6 +71,7 @@ const FALLBACK_TABLE: Record<DetectedIssue['type'], Omit<CodeLocation, 'issueId'
         lineRange: [6, 15],
         description: 'Fallback: approximate location of the container <div> in FeatureBadges.tsx (AST lookup failed).',
         matchedClassNames: ['flex', 'gap-2', 'px-4', 'py-2'],
+        primary: true,
       },
     ],
     componentHierarchy: [

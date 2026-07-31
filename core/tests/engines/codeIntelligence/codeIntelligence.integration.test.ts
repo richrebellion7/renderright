@@ -1,25 +1,24 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { captureBaseline } from '../../../src/engines/screenshot/index.js';
 import { detectIssues } from '../../../src/engines/detection/index.js';
-import { locateCode } from '../../../src/engines/codeIntelligence/index.js';
-import type { CodeLocation, DetectedIssue } from '../../../src/types/index.js';
+import { locateAll } from '../../../src/engines/codeIntelligence/index.js';
+import { planRepairs } from '../../../src/engines/detection/planner.js';
+import type { CodeLocation, DetectedIssue, LocationResolutionResult } from '../../../src/types/index.js';
 
 let issues: DetectedIssue[];
+let resolvedResults: Extract<LocationResolutionResult, { status: 'resolved' }>[];
 let locationsByIssueId: Map<string, CodeLocation>;
 
 beforeAll(async () => {
   const captures = await captureBaseline();
   issues = await detectIssues(captures);
 
-  locationsByIssueId = new Map();
-  for (const issue of issues) {
-    // A synthetic single-issue group, bypassing the still-stubbed Planner (which only
-    // picks one representative issue per type) so every real observation gets resolved,
-    // not just whichever one the stub happens to pick.
-    const syntheticGroup = { id: `group-${issue.id}`, issueIds: [issue.id], hypothesizedRootCause: '' };
-    const location = await locateCode(syntheticGroup, issues, captures);
-    locationsByIssueId.set(issue.id, location);
-  }
+  // The real batch entrypoint (Milestone 6): resolves every real observation in one
+  // pass, not just one representative issue per type.
+  const results = await locateAll(issues, captures);
+  resolvedResults = results.filter((result) => result.status === 'resolved');
+
+  locationsByIssueId = new Map(resolvedResults.map((result) => [result.issueId, result.codeLocation]));
 }, 60_000);
 
 describe('Code Intelligence engine — real integration against the live Playground', () => {
@@ -37,10 +36,12 @@ describe('Code Intelligence engine — real integration against the live Playgro
       const dataRef = location.references.find((r) => r.role === 'data');
       expect(dataRef?.filePath).toBe('playground/src/data/products.ts');
       expect(dataRef?.description).toContain('desk-lamp-walnut.svg');
+      expect(dataRef?.primary).toBe(false);
 
       const templateRef = location.references.find((r) => r.role === 'template');
       expect(templateRef?.filePath).toBe('playground/src/components/ProductCard.tsx');
       expect(templateRef?.matchedClassNames).toEqual(['w-full', 'h-48', 'object-cover', 'rounded-t-lg']);
+      expect(templateRef?.primary).toBe(true);
     }
   });
 
@@ -102,5 +103,53 @@ describe('Code Intelligence engine — real integration against the live Playgro
     for (const issue of issues) {
       expect(locationsByIssueId.get(issue.id)?.resolutionMethod, `issue ${issue.id}`).toBe('ast');
     }
+  });
+
+  it('marks exactly one reference per CodeLocation as primary', () => {
+    expect(resolvedResults.length).toBeGreaterThan(0);
+    for (const result of resolvedResults) {
+      expect(result.codeLocation.references.filter((r) => r.primary), result.issueId).toHaveLength(1);
+    }
+  });
+});
+
+describe('Planning engine — real integration against the live Playground (Milestone 6)', () => {
+  it('correlates all 8 real observations into exactly 3 groups, with correct membership and zero conflicts', async () => {
+    const plan = await planRepairs(issues, resolvedResults);
+
+    expect(plan.groups).toHaveLength(3);
+    expect(plan.conflicts).toEqual([]);
+
+    const membershipByType = new Map<DetectedIssue['type'], number>();
+    for (const group of plan.groups) {
+      const memberIssue = issues.find((issue) => issue.id === group.issueIds[0]);
+      membershipByType.set(memberIssue!.type, group.issueIds.length);
+    }
+
+    expect(membershipByType.get('missing-image')).toBe(2);
+    expect(membershipByType.get('text-overflow')).toBe(4);
+    expect(membershipByType.get('horizontal-overflow')).toBe(2);
+
+    expect(plan.repairOrder).toHaveLength(3);
+    expect(new Set(plan.repairOrder).size).toBe(3);
+  });
+
+  it('produces an identical repairOrder across repeated runs (determinism proof)', async () => {
+    const planA = await planRepairs(issues, resolvedResults);
+    const planB = await planRepairs(issues, resolvedResults);
+
+    expect(planB.repairOrder).toEqual(planA.repairOrder);
+    expect(planB.groups.map((g) => g.id).sort()).toEqual(planA.groups.map((g) => g.id).sort());
+  });
+
+  it("reflects both of FeatureBadges' real render paths in its hypothesizedRootCause", async () => {
+    const plan = await planRepairs(issues, resolvedResults);
+    const horizontalOverflowGroup = plan.groups.find((group) => group.codeLocation.componentName === 'FeatureBadges');
+
+    expect(horizontalOverflowGroup).toBeDefined();
+    expect(horizontalOverflowGroup?.hypothesizedRootCause).toContain('Home');
+    expect(horizontalOverflowGroup?.hypothesizedRootCause).toContain('Products');
+    expect(horizontalOverflowGroup?.observationSummary.observationCount).toBe(2);
+    expect(horizontalOverflowGroup?.observationSummary.affectedViewports).toEqual(['mobile']);
   });
 });

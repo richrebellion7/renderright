@@ -24,6 +24,7 @@ describe('textOverflowResolver', () => {
       lineRange: [18, 18],
       description: 'The <h3> element in ProductCard.tsx that renders product.name.',
       matchedClassNames: ['whitespace-nowrap', 'text-base', 'font-semibold', 'text-neutral-900'],
+      primary: true,
     });
 
     expect(location.componentHierarchy.map((p) => p.map((e) => e.componentName))).toEqual(
