@@ -41,6 +41,7 @@ function findDataReference(srcValue: string): SourceReference | null {
     filePath: PRODUCTS_DATA_FILE_REPO_RELATIVE,
     lineRange: [line, line],
     description: `The literal imageUrl value "${srcValue}" in the products data array.`,
+    primary: false,
   };
 }
 
@@ -55,6 +56,7 @@ function findTemplateReference(index: SourceIndex): SourceReference | null {
     lineRange: imgElement.lineRange,
     description: 'The <img> element in ProductCard.tsx that renders product.imageUrl.',
     matchedClassNames: imgElement.matchedClassNames,
+    primary: true,
   };
 }
 

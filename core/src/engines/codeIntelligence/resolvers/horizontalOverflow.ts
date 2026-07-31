@@ -26,6 +26,7 @@ export const horizontalOverflowResolver: Resolver = {
           lineRange: containerElement.lineRange,
           description: 'The container <div> in FeatureBadges.tsx wrapping the 4 badge <span> elements.',
           matchedClassNames: containerElement.matchedClassNames,
+          primary: true,
         },
       ],
       // Both real render paths (via Home and via Products, through Navbar), derived

@@ -25,6 +25,7 @@ export const textOverflowResolver: Resolver = {
           lineRange: h3Element.lineRange,
           description: 'The <h3> element in ProductCard.tsx that renders product.name.',
           matchedClassNames: h3Element.matchedClassNames,
+          primary: true,
         },
       ],
       componentHierarchy: findComponentRenderPaths(index, 'ProductCard'),
