@@ -1,9 +1,16 @@
 // STUB: will be replaced with real LLM-driven patch generation in a later milestone.
 // Returns a hardcoded, plausible-looking diff for each of the 3 known Playground defects.
-import type { CodeLocation, IssueGroup, ProposedPatch } from '../../types/index.js';
+import type { CodeLocation, IssueGroup, ProposedPatch, SourceReference } from '../../types/index.js';
 
-const PATCH_CONTENT_BY_GROUP: Record<string, Omit<ProposedPatch, 'targetFile'>> = {
-  'group-missing-image': {
+/**
+ * Keyed by the primary reference's filePath+lineRange, not by IssueGroup.id (Milestone
+ * 6, Decision 8 / Acceptance Criterion 16: group ids are opaque and content-derived —
+ * no downstream engine may branch on their literal value). This key is derived the
+ * same way Planning derives its own grouping key, but computed independently here from
+ * the group's own embedded codeLocation, not by reaching into how Planning built it.
+ */
+const PATCH_CONTENT_BY_PRIMARY_LOCATION: Record<string, Omit<ProposedPatch, 'targetFile'>> = {
+  'playground/src/components/ProductCard.tsx:11-15': {
     diff:
       '--- a/playground/src/data/products.ts\n' +
       '+++ b/playground/src/data/products.ts\n' +
@@ -13,7 +20,7 @@ const PATCH_CONTENT_BY_GROUP: Record<string, Omit<ProposedPatch, 'targetFile'>> 
     explanation: 'Point the desk-lamp product at an image file that actually exists under public/images/.',
     rootCauseFlag: true,
   },
-  'group-text-overflow': {
+  'playground/src/components/ProductCard.tsx:18-18': {
     diff:
       '--- a/playground/src/components/ProductCard.tsx\n' +
       '+++ b/playground/src/components/ProductCard.tsx\n' +
@@ -23,7 +30,7 @@ const PATCH_CONTENT_BY_GROUP: Record<string, Omit<ProposedPatch, 'targetFile'>> 
     explanation: 'Replace whitespace-nowrap with line-clamp-2 so long titles wrap and clamp instead of overflowing.',
     rootCauseFlag: true,
   },
-  'group-flex-overlap': {
+  'playground/src/components/FeatureBadges.tsx:6-15': {
     diff:
       '--- a/playground/src/components/FeatureBadges.tsx\n' +
       '+++ b/playground/src/components/FeatureBadges.tsx\n' +
@@ -34,14 +41,25 @@ const PATCH_CONTENT_BY_GROUP: Record<string, Omit<ProposedPatch, 'targetFile'>> 
     rootCauseFlag: true,
   },
 };
+const FALLBACK_KEY = 'playground/src/components/FeatureBadges.tsx:6-15';
+
+function getPrimaryReference(location: CodeLocation): SourceReference | undefined {
+  return location.references.find((reference) => reference.primary);
+}
+
+function primaryLocationKey(reference: SourceReference): string {
+  return `${reference.filePath}:${reference.lineRange[0]}-${reference.lineRange[1]}`;
+}
 
 /** Proposes a code patch for an IssueGroup, optionally revised per reviewer/verification feedback. */
 export async function proposePatch(
-  group: IssueGroup,
+  _group: IssueGroup,
   location: CodeLocation,
   revisionInstruction?: string,
 ): Promise<ProposedPatch> {
-  const content = PATCH_CONTENT_BY_GROUP[group.id] ?? PATCH_CONTENT_BY_GROUP['group-flex-overlap'];
+  const primaryReference = getPrimaryReference(location);
+  const key = primaryReference ? primaryLocationKey(primaryReference) : FALLBACK_KEY;
+  const content = PATCH_CONTENT_BY_PRIMARY_LOCATION[key] ?? PATCH_CONTENT_BY_PRIMARY_LOCATION[FALLBACK_KEY];
   const explanation = revisionInstruction
     ? `${content.explanation} (revised per feedback: ${revisionInstruction})`
     : content.explanation;
@@ -49,9 +67,6 @@ export async function proposePatch(
   return {
     ...content,
     explanation,
-    // CodeLocation.references[0] is the primary reference (Milestone 5): the 'data'
-    // reference for missing-image, the sole 'template' reference otherwise — both
-    // happen to match this stub's own hardcoded diff target per group.
-    targetFile: location.references[0]?.filePath ?? '',
+    targetFile: primaryReference?.filePath ?? '',
   };
 }
