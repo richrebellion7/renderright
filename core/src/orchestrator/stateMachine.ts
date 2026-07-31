@@ -1,4 +1,4 @@
-import type { DetectedIssue, IssueGroup, RepairPlan, RunState, RunSummary } from '../types/index.js';
+import type { DetectedIssue, IssueGroup, RepairPlan, RunCapture, RunState, RunSummary } from '../types/index.js';
 import { RunLogger } from './runLogger.js';
 import { captureBaseline } from '../engines/screenshot/index.js';
 import { detectIssues } from '../engines/detection/index.js';
@@ -53,12 +53,13 @@ function transition(
 async function processIssueGroup(
   group: IssueGroup,
   allIssues: DetectedIssue[],
+  captures: RunCapture[],
   logger: RunLogger,
   incomingState: RunState,
   options: RunPipelineOptions,
 ): Promise<{ finalState: RunState; outcome: GroupOutcome }> {
   let currentState = incomingState;
-  const codeLocation = await locateCode(group, allIssues);
+  const codeLocation = await locateCode(group, allIssues, captures);
   currentState = transition(logger, currentState, 'REPAIRING', 'LOCATE_COMPLETE', {
     groupId: group.id,
     codeLocation,
@@ -191,7 +192,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
       }
 
       currentState = transition(logger, currentState, 'LOCATING', 'GROUP_START', { groupId: group.id });
-      const result = await processIssueGroup(group, issues, logger, currentState, options);
+      const result = await processIssueGroup(group, issues, captures, logger, currentState, options);
       currentState = result.finalState;
       groupOutcomes.set(group.id, result.outcome);
     }
