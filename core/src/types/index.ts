@@ -83,25 +83,53 @@ export interface LayoutUnderstanding {
 }
 
 /**
- * One or more DetectedIssues believed to share a single underlying root cause.
- * Produced by the Planner; consumed by the orchestrator to drive the per-group
- * LOCATING -> REPAIRING -> REVIEWING -> VERIFYING loop.
+ * One or more DetectedIssues believed to share a single underlying root cause, plus the
+ * one CodeLocation they all resolved to. Produced by the Planner; consumed by the
+ * orchestrator to drive the per-group REPAIRING -> REVIEWING -> VERIFYING loop.
+ * Fully self-contained (Milestone 6): Repair can act on a group without consulting
+ * anything else, and never needs to know an underlying observation existed. Immutable
+ * once produced, to protect the audit trail of why a group was formed — retry
+ * bookkeeping lives in orchestrator-owned, mutable, per-group execution state, never
+ * on the group itself.
  */
 export interface IssueGroup {
-  id: string;
-  issueIds: string[];
-  hypothesizedRootCause: string;
+  readonly id: string;
+  readonly issueIds: readonly string[];
+  /** Every member issue resolved to this single location, by construction of how
+   * groups are formed (see planner.ts) — not an array, since a group is exactly the
+   * set of issues sharing one CodeLocation. */
+  readonly codeLocation: CodeLocation;
+  readonly hypothesizedRootCause: string;
+  readonly observationSummary: {
+    readonly affectedRoutes: readonly string[];
+    readonly affectedViewports: readonly string[];
+    readonly observationCount: number;
+  };
+}
+
+/**
+ * A warning that two IssueGroups' primary references touch the same file with
+ * overlapping line ranges (Milestone 6). Detection and reporting only — Planning does
+ * not attempt to merge, reorder around, or otherwise resolve conflicts automatically;
+ * conflicted groups still proceed independently through repairOrder.
+ */
+export interface ConflictWarning {
+  groupIds: [string, string];
+  filePath: string;
+  description: string;
 }
 
 /**
  * The Planner's full output: how issues are grouped, the order groups should be
- * repaired in, and the reasoning behind both. Produced by the Planner; consumed by
- * the orchestrator's PLANNING -> LOCATING transition.
+ * repaired in, the reasoning behind both, and any detected location conflicts between
+ * groups. Produced by the Planner; consumed by the orchestrator's PLANNING ->
+ * (per-group loop) transition.
  */
 export interface RepairPlan {
   groups: IssueGroup[];
   repairOrder: string[];
   rationale: string;
+  conflicts: ConflictWarning[];
 }
 
 /**
@@ -124,6 +152,10 @@ export interface SourceReference {
   /** Static Tailwind classes found on the referenced element, if any — omitted for
    * 'data' references, which aren't JSX elements and have no classes to report. */
   matchedClassNames?: string[];
+  /** Whether this is the actionable reference for Repair and for Planning's grouping/
+   * conflict-detection keys (Milestone 6). Exactly one reference per CodeLocation must
+   * be primary: true — resolvers are responsible for setting this correctly. */
+  primary: boolean;
 }
 
 /**
@@ -158,6 +190,17 @@ export interface CodeLocation {
   confidence: number;
   resolutionMethod: 'ast' | 'fallback-lookup';
 }
+
+/**
+ * The outcome of resolving one DetectedIssue during the batch LOCATING step
+ * (Milestone 6): either a successfully resolved CodeLocation, or a clearly-reasoned
+ * failure. Produced by CodeIntelligence's batch entrypoint; consumed by the
+ * orchestrator (to route 'unresolved' results directly to FAILED_ISSUE) and by
+ * Planning (to group the 'resolved' subset).
+ */
+export type LocationResolutionResult =
+  | { issueId: string; status: 'resolved'; codeLocation: CodeLocation }
+  | { issueId: string; status: 'unresolved'; reason: string };
 
 /**
  * A candidate code change for an IssueGroup. Produced by the Repair engine during
@@ -236,5 +279,9 @@ export interface RunSummary {
   verifiedCount: number;
   failedCount: number;
   failedIssueGroupIds: string[];
+  /** Issues that never became part of any IssueGroup because LOCATING couldn't resolve
+   * them (Milestone 6) — distinct from failedIssueGroupIds, which covers groups that
+   * were located but exhausted repair/verification retries. */
+  unresolvedIssueIds: string[];
   prResult: PrResult | null;
 }
