@@ -49,6 +49,9 @@ export async function proposePatch(
   return {
     ...content,
     explanation,
-    targetFile: location.filePath,
+    // CodeLocation.references[0] is the primary reference (Milestone 5): the 'data'
+    // reference for missing-image, the sole 'template' reference otherwise — both
+    // happen to match this stub's own hardcoded diff target per group.
+    targetFile: location.references[0]?.filePath ?? '',
   };
 }
