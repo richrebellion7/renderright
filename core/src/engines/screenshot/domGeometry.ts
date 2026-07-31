@@ -38,21 +38,26 @@ export function extractGeometryInPage(containerSelector: string): ElementGeometr
       naturalWidth: img.naturalWidth,
       naturalHeight: img.naturalHeight,
       computedStyle: { flexWrap: computed.flexWrap, overflow: computed.overflow },
+      // The raw attribute, not the `.src` property — `.src` resolves to an absolute
+      // URL (e.g. "http://localhost:5173/images/x.svg"), but Code Intelligence needs
+      // the literal relative-path string as it appears in source (e.g. products.ts).
+      src: img.getAttribute('src') ?? undefined,
     });
   });
 
   Array.from(document.querySelectorAll('h3')).forEach((h3) => {
     const r = h3.getBoundingClientRect();
     const computed = getComputedStyle(h3);
-    const text = (h3.textContent ?? '').trim().slice(0, 80);
+    const fullText = (h3.textContent ?? '').trim();
     results.push({
-      selector: `h3:has-text("${text}")`,
+      selector: `h3:has-text("${fullText.slice(0, 80)}")`,
       boundingRect: { x: r.x, y: r.y, width: r.width, height: r.height, top: r.top, right: r.right, bottom: r.bottom, left: r.left },
       scrollWidth: h3.scrollWidth,
       clientWidth: h3.clientWidth,
       naturalWidth: null,
       naturalHeight: null,
       computedStyle: { flexWrap: computed.flexWrap, overflow: computed.overflow },
+      textContent: fullText,
     });
   });
 

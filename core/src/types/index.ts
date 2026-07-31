@@ -29,6 +29,14 @@ export interface ElementGeometry {
     flexWrap: string;
     overflow: string;
   };
+  /** The raw `src` attribute value, for <img> elements only (Milestone 5: lets Code
+   * Intelligence find the exact source-code literal, e.g. in products.ts, without
+   * re-deriving it from the resolved absolute URL the browser reports via `.src`). */
+  src?: string;
+  /** Full text content, for <h3> elements only (Milestone 5, added alongside `src` for
+   * symmetry; not yet consumed by any resolver since ProductCard.tsx has exactly one
+   * <h3>, needing no per-product disambiguation — kept for future use). */
+  textContent?: string;
 }
 
 /**
@@ -97,15 +105,58 @@ export interface RepairPlan {
 }
 
 /**
+ * One specific location in source code relevant to an issue's root cause. An issue's
+ * root cause is rarely a single line: a missing-image defect is caused by a data value
+ * (the literal src string in products.ts) rendered by a template (the <img> in
+ * ProductCard.tsx) — both are worth surfacing, so CodeLocation.references holds one or
+ * more of these rather than a single file/line pair.
+ */
+export interface SourceReference {
+  /** Whether this reference is the JSX/markup that renders the defect ('template') or
+   * the data value that feeds it ('data') — e.g. products.ts vs. ProductCard.tsx for a
+   * missing-image defect. Lets a human (or Repair) tell "where it renders" apart from
+   * "where the broken value comes from" at a glance. */
+  role: 'template' | 'data';
+  filePath: string;
+  lineRange: [number, number];
+  /** Human-readable explanation of what this specific reference is and why it's relevant. */
+  description: string;
+  /** Static Tailwind classes found on the referenced element, if any — omitted for
+   * 'data' references, which aren't JSX elements and have no classes to report. */
+  matchedClassNames?: string[];
+}
+
+/**
+ * One entry in a component render path: which component, and which file defines it.
+ * See ComponentHierarchyEntry[][] on CodeLocation for why paths are grouped this way.
+ */
+export interface ComponentHierarchyEntry {
+  componentName: string;
+  filePath: string;
+}
+
+/**
  * Where in the codebase an IssueGroup's root cause lives. Produced by the
  * CodeIntelligence engine during LOCATING; consumed by the Repair engine.
  */
 export interface CodeLocation {
-  filePath: string;
-  lineRange: [number, number];
-  matchedClassNames: string[];
+  /** The DetectedIssue this CodeLocation was resolved for. */
+  issueId: string;
+  /** The component whose source most directly renders the defective element. */
+  componentName: string;
+  /** Every source-code location relevant to the root cause — see SourceReference. */
+  references: SourceReference[];
+  /**
+   * Every distinct render path from a page-level entry point down to componentName, as
+   * an array of arrays: a component reached via more than one parent (e.g. FeatureBadges,
+   * rendered inside Navbar, which is itself rendered by both the Home and Products pages)
+   * has multiple independent paths, and collapsing them into one would misrepresent the
+   * component as having a single fixed place in the render tree when it doesn't. Each
+   * inner array is one path, ordered from the entry point to componentName inclusive.
+   */
+  componentHierarchy: ComponentHierarchyEntry[][];
   confidence: number;
-  resolutionMethod: 'ripgrep' | 'fallback-lookup';
+  resolutionMethod: 'ast' | 'fallback-lookup';
 }
 
 /**
