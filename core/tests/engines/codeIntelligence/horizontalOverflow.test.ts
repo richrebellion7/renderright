@@ -26,6 +26,7 @@ describe('horizontalOverflowResolver', () => {
       lineRange: [6, 15],
       description: 'The container <div> in FeatureBadges.tsx wrapping the 4 badge <span> elements.',
       matchedClassNames: ['flex', 'gap-2', 'px-4', 'py-2'],
+      primary: true,
     });
 
     // The two-path hierarchy requirement, specifically.

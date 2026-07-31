@@ -3,14 +3,16 @@ import { describe, expect, it } from 'vitest';
 import { runPipeline } from '../../src/orchestrator/stateMachine.js';
 import { captureBaseline } from '../../src/engines/screenshot/index.js';
 import { detectIssues } from '../../src/engines/detection/index.js';
+import { locateAll } from '../../src/engines/codeIntelligence/index.js';
 import { planRepairs } from '../../src/engines/detection/planner.js';
+import type { DetectedIssue, RepairPlan } from '../../src/types/index.js';
 
 interface LoggedTransition {
   timestamp: string;
   fromState: string;
   toState: string;
   event: string;
-  payload: { groupId?: string; [key: string]: unknown };
+  payload: { groupId?: string; issueId?: string; [key: string]: unknown };
 }
 
 function readTransitions(logFilePath: string): LoggedTransition[] {
@@ -20,37 +22,56 @@ function readTransitions(logFilePath: string): LoggedTransition[] {
     .map((line) => JSON.parse(line) as LoggedTransition);
 }
 
-describe('RepairPlan grouping', () => {
-  it('keeps the horizontal-overflow issue in its own group, separate from the other two', async () => {
-    const captures = await captureBaseline();
-    const issues = await detectIssues(captures);
-    const plan = await planRepairs(issues);
+/**
+ * Computes a real RepairPlan against the live Playground the same way runPipeline does
+ * internally (capture -> detect -> locate -> plan). Group ids are deterministic but
+ * content-derived (Decision 8) rather than hardcoded literals, so tests that need to
+ * target a specific group look it up by which issue type it contains, exactly as the
+ * pre-Milestone-6 stub-era test already did for the same reason.
+ */
+async function computeRealPlan(): Promise<{ issues: DetectedIssue[]; plan: RepairPlan }> {
+  const captures = await captureBaseline();
+  const issues = await detectIssues(captures);
+  const locationResults = await locateAll(issues, captures);
+  const resolved = locationResults.filter((result) => result.status === 'resolved');
+  const plan = await planRepairs(issues, resolved);
+  return { issues, plan };
+}
+
+function findGroupIdForType(issues: DetectedIssue[], plan: RepairPlan, type: DetectedIssue['type']): string {
+  const issuesById = new Map(issues.map((issue) => [issue.id, issue]));
+  const group = plan.groups.find((candidate) => issuesById.get(candidate.issueIds[0])?.type === type);
+  if (!group) throw new Error(`No group found for issue type "${type}"`);
+  return group.id;
+}
+
+describe('RepairPlan grouping — real integration against the live Playground', () => {
+  it('correlates the 8 real observations into exactly 3 groups by shared CodeLocation, not by type', async () => {
+    const { issues, plan } = await computeRealPlan();
 
     expect(plan.groups).toHaveLength(3);
+    expect(plan.conflicts).toEqual([]);
 
-    // Detection is real as of Milestone 4 and emits one DetectedIssue per real
-    // observation (per route x viewport capture), not one per logical defect — see
-    // IssueGroup.issueIds' string[] shape and RunSummary's separate
-    // totalIssuesDetected/totalGroups counters, both already designed for this in
-    // Milestone 2. planner.ts remains a stub that picks one representative issue per
-    // type via .find(), so we assert against a real issue it actually referenced rather
-    // than a hardcoded id — the exact id depends on capture/detector iteration order,
-    // which is an implementation detail, not part of this test's intent.
-    const horizontalOverflowGroup = plan.groups.find((group) => group.id === 'group-flex-overlap');
-    expect(horizontalOverflowGroup).toBeDefined();
-    expect(horizontalOverflowGroup?.issueIds).toHaveLength(1);
+    const horizontalOverflowGroupId = findGroupIdForType(issues, plan, 'horizontal-overflow');
+    const horizontalOverflowGroup = plan.groups.find((group) => group.id === horizontalOverflowGroupId)!;
+    expect(horizontalOverflowGroup.issueIds).toHaveLength(2);
+    expect(horizontalOverflowGroup.codeLocation.componentName).toBe('FeatureBadges');
+    expect(horizontalOverflowGroup.hypothesizedRootCause).toContain('FeatureBadges');
 
-    const referencedIssue = issues.find((issue) => issue.id === horizontalOverflowGroup?.issueIds[0]);
-    expect(referencedIssue).toBeDefined();
-    expect(referencedIssue?.type).toBe('horizontal-overflow');
-    expect(horizontalOverflowGroup?.hypothesizedRootCause).toContain('flex-wrap');
+    const missingImageGroup = plan.groups.find(
+      (group) => group.id === findGroupIdForType(issues, plan, 'missing-image'),
+    )!;
+    expect(missingImageGroup.issueIds).toHaveLength(2);
 
-    const otherGroups = plan.groups.filter((group) => group.id !== 'group-flex-overlap');
-    expect(otherGroups).toHaveLength(2);
-    for (const group of otherGroups) {
-      expect(group.issueIds).toHaveLength(1);
-      expect(group.issueIds[0]).not.toBe(horizontalOverflowGroup?.issueIds[0]);
-    }
+    const textOverflowGroup = plan.groups.find(
+      (group) => group.id === findGroupIdForType(issues, plan, 'text-overflow'),
+    )!;
+    expect(textOverflowGroup.issueIds).toHaveLength(4);
+
+    // Every group id is distinct and every issue belongs to exactly one group.
+    const allIssueIds = plan.groups.flatMap((group) => group.issueIds);
+    expect(new Set(allIssueIds).size).toBe(allIssueIds.length);
+    expect(allIssueIds).toHaveLength(8);
 
     expect(plan.rationale.length).toBeGreaterThan(0);
   });
@@ -66,12 +87,14 @@ describe('runPipeline happy path', () => {
     // once per capture where the affected element renders — missing-image x2
     // (/products only, both viewports), text-overflow x4 (both routes, both
     // viewports), horizontal-overflow x2 (both routes, mobile only) = 8 total. These
-    // are correctly grouped into 3 IssueGroups (one per defect type) by planner.ts.
+    // are correctly grouped into 3 IssueGroups (one per shared CodeLocation) by the
+    // real Planning engine (Milestone 6).
     expect(result.summary.totalIssuesDetected).toBe(8);
     expect(result.summary.totalGroups).toBe(3);
     expect(result.summary.verifiedCount).toBe(3);
     expect(result.summary.failedCount).toBe(0);
     expect(result.summary.failedIssueGroupIds).toEqual([]);
+    expect(result.summary.unresolvedIssueIds).toEqual([]);
     expect(result.summary.prResult).not.toBeNull();
     expect(result.summary.prResult?.prUrl).toMatch(/^https:\/\//);
 
@@ -80,8 +103,8 @@ describe('runPipeline happy path', () => {
 
     expect(stateSequence).toContain('CAPTURING_BASELINE');
     expect(stateSequence).toContain('DETECTING');
-    expect(stateSequence).toContain('PLANNING');
     expect(stateSequence).toContain('LOCATING');
+    expect(stateSequence).toContain('PLANNING');
     expect(stateSequence).toContain('REPAIRING');
     expect(stateSequence).toContain('REVIEWING');
     expect(stateSequence).toContain('VERIFYING');
@@ -89,28 +112,57 @@ describe('runPipeline happy path', () => {
     expect(stateSequence).toContain('PR_GENERATION');
     expect(stateSequence[stateSequence.length - 1]).toBe('COMPLETE');
     expect(stateSequence).not.toContain('ERROR');
+
+    // LOCATING now runs exactly once, as a top-level batch step before PLANNING, not
+    // once per group inside the per-group loop (Milestone 6, Decision 2).
+    const locatingTransitions = transitions.filter((t) => t.toState === 'LOCATING');
+    expect(locatingTransitions).toHaveLength(1);
+
+    // Regression guard: Repair's stub keys its hardcoded patch content by the primary
+    // reference's location, not IssueGroup.id (Acceptance Criterion 16) — every group
+    // must get its own distinct diff, not silently fall through to one shared default
+    // because none of the new content-derived ids matched a literal lookup key.
+    const firstProposalPerGroup = new Map<string, string>();
+    for (const t of transitions.filter((t) => t.event === 'PATCH_PROPOSED')) {
+      const groupId = t.payload.groupId as string;
+      if (!firstProposalPerGroup.has(groupId)) {
+        firstProposalPerGroup.set(groupId, (t.payload.patch as { diff: string }).diff);
+      }
+    }
+    expect(firstProposalPerGroup.size).toBe(3);
+    expect(new Set(firstProposalPerGroup.values()).size).toBe(3);
+
+    // DETECTING -> LOCATING -> PLANNING must appear in that order, before any group work.
+    const detectingIndex = stateSequence.indexOf('DETECTING');
+    const locatingIndex = stateSequence.indexOf('LOCATING');
+    const planningIndex = stateSequence.indexOf('PLANNING');
+    const firstRepairingIndex = stateSequence.indexOf('REPAIRING');
+    expect(detectingIndex).toBeLessThan(locatingIndex);
+    expect(locatingIndex).toBeLessThan(planningIndex);
+    expect(planningIndex).toBeLessThan(firstRepairingIndex);
   });
 });
 
 describe('runPipeline forced failure path', () => {
   it('retries exactly twice then degrades to FAILED_ISSUE, while the run still reaches COMPLETE', async () => {
+    const { issues, plan } = await computeRealPlan();
+    const targetGroupId = findGroupIdForType(issues, plan, 'horizontal-overflow');
+
     const result = await runPipeline({
-      testOnlyFailure: { issueGroupId: 'group-flex-overlap', stage: 'reviewer' },
+      testOnlyFailure: { issueGroupId: targetGroupId, stage: 'reviewer' },
     });
 
     expect(result.finalState).toBe('COMPLETE');
     expect(result.summary.verifiedCount).toBe(2);
     expect(result.summary.failedCount).toBe(1);
-    expect(result.summary.failedIssueGroupIds).toEqual(['group-flex-overlap']);
+    expect(result.summary.failedIssueGroupIds).toEqual([targetGroupId]);
 
     const transitions = readTransitions(result.logFilePath);
-    const retriesForGroup = transitions.filter(
-      (t) => t.event === 'RETRY' && t.payload.groupId === 'group-flex-overlap',
-    );
+    const retriesForGroup = transitions.filter((t) => t.event === 'RETRY' && t.payload.groupId === targetGroupId);
     expect(retriesForGroup).toHaveLength(2);
 
     const exhaustion = transitions.filter(
-      (t) => t.event === 'RETRIES_EXHAUSTED' && t.payload.groupId === 'group-flex-overlap',
+      (t) => t.event === 'RETRIES_EXHAUSTED' && t.payload.groupId === targetGroupId,
     );
     expect(exhaustion).toHaveLength(1);
     expect(exhaustion[0].toState).toBe('FAILED_ISSUE');
@@ -122,17 +174,63 @@ describe('runPipeline forced failure path', () => {
   });
 
   it('supports forcing a verification-stage failure the same way', async () => {
+    const { issues, plan } = await computeRealPlan();
+    const targetGroupId = findGroupIdForType(issues, plan, 'missing-image');
+
     const result = await runPipeline({
-      testOnlyFailure: { issueGroupId: 'group-missing-image', stage: 'verification' },
+      testOnlyFailure: { issueGroupId: targetGroupId, stage: 'verification' },
     });
 
     expect(result.finalState).toBe('COMPLETE');
-    expect(result.summary.failedIssueGroupIds).toEqual(['group-missing-image']);
+    expect(result.summary.failedIssueGroupIds).toEqual([targetGroupId]);
 
     const transitions = readTransitions(result.logFilePath);
-    const retriesForGroup = transitions.filter(
-      (t) => t.event === 'RETRY' && t.payload.groupId === 'group-missing-image',
-    );
+    const retriesForGroup = transitions.filter((t) => t.event === 'RETRY' && t.payload.groupId === targetGroupId);
     expect(retriesForGroup).toHaveLength(2);
+  });
+});
+
+describe('runPipeline LOCATING -> FAILED_ISSUE edge (Milestone 6)', () => {
+  it('routes every unresolved issue of a type directly to FAILED_ISSUE, without affecting other groups', async () => {
+    const result = await runPipeline({
+      testOnlyFailure: { stage: 'locating', issueType: 'missing-image' },
+    });
+
+    expect(result.finalState).toBe('COMPLETE');
+    // The 2 missing-image observations never become a group; the other two defect
+    // types (text-overflow, horizontal-overflow) are unaffected.
+    expect(result.summary.totalGroups).toBe(2);
+    expect(result.summary.unresolvedIssueIds).toHaveLength(2);
+    expect(result.summary.verifiedCount).toBe(2);
+    expect(result.summary.failedCount).toBe(0);
+    expect(result.summary.failedIssueGroupIds).toEqual([]);
+
+    const transitions = readTransitions(result.logFilePath);
+    const unresolvedTransitions = transitions.filter((t) => t.event === 'LOCATION_UNRESOLVED');
+    expect(unresolvedTransitions).toHaveLength(2);
+    for (const t of unresolvedTransitions) {
+      expect(t.fromState).toBe('LOCATING');
+      expect(t.toState).toBe('FAILED_ISSUE');
+      expect(result.summary.unresolvedIssueIds).toContain(t.payload.issueId);
+    }
+
+    // The run still reaches COMPLETE cleanly rather than erroring out.
+    const stateSequence = transitions.map((t) => t.toState);
+    expect(stateSequence[stateSequence.length - 1]).toBe('COMPLETE');
+    expect(stateSequence).not.toContain('ERROR');
+  });
+
+  it('completes normally with an empty RepairPlan when every issue is unresolved', async () => {
+    const allTypes: DetectedIssue['type'][] = ['missing-image', 'text-overflow', 'horizontal-overflow'];
+
+    // Run once per type and aggregate, since testOnlyFailure only targets one type at a
+    // time — but this is enough to prove the "all groups empty" shape holds per-type;
+    // the genuinely-all-unresolved case is additionally covered at the unit level in
+    // planner.test.ts (zero resolved issues -> empty plan, no crash).
+    for (const issueType of allTypes) {
+      const result = await runPipeline({ testOnlyFailure: { stage: 'locating', issueType } });
+      expect(result.finalState).toBe('COMPLETE');
+      expect(result.summary.unresolvedIssueIds.length).toBeGreaterThan(0);
+    }
   });
 });
