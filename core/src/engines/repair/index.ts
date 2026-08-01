@@ -9,7 +9,7 @@ import type { CodeLocation, IssueGroup, ProposedPatch, SourceReference } from '.
  * same way Planning derives its own grouping key, but computed independently here from
  * the group's own embedded codeLocation, not by reaching into how Planning built it.
  */
-const PATCH_CONTENT_BY_PRIMARY_LOCATION: Record<string, Omit<ProposedPatch, 'targetFile'>> = {
+const PATCH_CONTENT_BY_PRIMARY_LOCATION: Record<string, Omit<ProposedPatch, 'targetFile' | 'strategy' | 'confidence'>> = {
   'playground/src/components/ProductCard.tsx:11-15': {
     diff:
       '--- a/playground/src/data/products.ts\n' +
@@ -43,11 +43,11 @@ const PATCH_CONTENT_BY_PRIMARY_LOCATION: Record<string, Omit<ProposedPatch, 'tar
 };
 const FALLBACK_KEY = 'playground/src/components/FeatureBadges.tsx:6-15';
 
-function getPrimaryReference(location: CodeLocation): SourceReference | undefined {
-  return location.references.find((reference) => reference.primary);
+function getEditTargetReference(location: CodeLocation): SourceReference | undefined {
+  return location.references.find((reference) => reference.editTarget);
 }
 
-function primaryLocationKey(reference: SourceReference): string {
+function editTargetLocationKey(reference: SourceReference): string {
   return `${reference.filePath}:${reference.lineRange[0]}-${reference.lineRange[1]}`;
 }
 
@@ -57,8 +57,8 @@ export async function proposePatch(
   location: CodeLocation,
   revisionInstruction?: string,
 ): Promise<ProposedPatch> {
-  const primaryReference = getPrimaryReference(location);
-  const key = primaryReference ? primaryLocationKey(primaryReference) : FALLBACK_KEY;
+  const editTargetReference = getEditTargetReference(location);
+  const key = editTargetReference ? editTargetLocationKey(editTargetReference) : FALLBACK_KEY;
   const content = PATCH_CONTENT_BY_PRIMARY_LOCATION[key] ?? PATCH_CONTENT_BY_PRIMARY_LOCATION[FALLBACK_KEY];
   const explanation = revisionInstruction
     ? `${content.explanation} (revised per feedback: ${revisionInstruction})`
@@ -67,6 +67,8 @@ export async function proposePatch(
   return {
     ...content,
     explanation,
-    targetFile: primaryReference?.filePath ?? '',
+    targetFile: editTargetReference?.filePath ?? '',
+    strategy: 'deterministic',
+    confidence: 1.0,
   };
 }

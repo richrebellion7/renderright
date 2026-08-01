@@ -41,7 +41,12 @@ function findDataReference(srcValue: string): SourceReference | null {
     filePath: PRODUCTS_DATA_FILE_REPO_RELATIVE,
     lineRange: [line, line],
     description: `The literal imageUrl value "${srcValue}" in the products data array.`,
-    primary: false,
+    // Milestone 7 correction: the data reference is NOT the grouping identity (the
+    // template is — it's the stable, structurally-reusable location across multiple
+    // broken-image instances), but it IS the correct edit target — the actual mistake
+    // lives here, not in the template.
+    groupingKey: false,
+    editTarget: true,
   };
 }
 
@@ -56,7 +61,8 @@ function findTemplateReference(index: SourceIndex): SourceReference | null {
     lineRange: imgElement.lineRange,
     description: 'The <img> element in ProductCard.tsx that renders product.imageUrl.',
     matchedClassNames: imgElement.matchedClassNames,
-    primary: true,
+    groupingKey: true,
+    editTarget: false,
   };
 }
 

@@ -160,6 +160,9 @@ function buildSummary(
     failedCount,
     failedIssueGroupIds,
     unresolvedIssueIds,
+    // TODO(Phase 6): wired to real no-strategy-matched tracking once the REPAIRING ->
+    // FAILED_ISSUE edge (D8) is added.
+    noStrategyGroupIds: [],
     prResult,
   };
 }
@@ -285,6 +288,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
         failedCount: 0,
         failedIssueGroupIds: [],
         unresolvedIssueIds: [],
+        noStrategyGroupIds: [],
         prResult: null,
       },
       logFilePath: logger.getLogFilePath(),

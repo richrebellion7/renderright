@@ -5,6 +5,10 @@
 // (Milestone 5) already produces deterministically, rather than by DetectedIssue.type —
 // see docs/repo-state.md for why type-based grouping was a latent bug, not just a stub
 // limitation.
+//
+// Milestone 7: keys off the reference marked `groupingKey`, not the old single
+// `primary` flag — grouping identity and repair target are different questions (see
+// SourceReference's doc comment), and Planning only ever cares about the former.
 import type {
   CodeLocation,
   ConflictWarning,
@@ -17,22 +21,22 @@ import type {
 
 type ResolvedLocation = Extract<LocationResolutionResult, { status: 'resolved' }>;
 
-/** The single reference Repair should act on and Planning should group/conflict-check by. */
-function getPrimaryReference(codeLocation: CodeLocation): SourceReference {
-  const primary = codeLocation.references.find((reference) => reference.primary);
-  if (!primary) {
-    throw new Error(`CodeLocation for issue "${codeLocation.issueId}" has no reference marked primary.`);
+/** The reference Planning groups and conflict-checks by. */
+function getGroupingReference(codeLocation: CodeLocation): SourceReference {
+  const groupingReference = codeLocation.references.find((reference) => reference.groupingKey);
+  if (!groupingReference) {
+    throw new Error(`CodeLocation for issue "${codeLocation.issueId}" has no reference marked groupingKey.`);
   }
-  return primary;
+  return groupingReference;
 }
 
-/** Stable grouping key: two resolutions are the same logical defect iff this matches. */
-function groupingKey(reference: SourceReference): string {
+/** Stable grouping key string: two resolutions are the same logical defect iff this matches. */
+function computeGroupingKey(reference: SourceReference): string {
   return `${reference.filePath}:${reference.lineRange[0]}-${reference.lineRange[1]}`;
 }
 
 /**
- * A deterministic id derived purely from the primary reference's file+line content —
+ * A deterministic id derived purely from the grouping reference's file+line content —
  * never an incrementing counter, never anything a downstream consumer should hardcode
  * against (every consumer must treat IssueGroup.id as opaque).
  */
@@ -48,11 +52,11 @@ function compareGroupIds(a: IssueGroup, b: IssueGroup): number {
 
 /**
  * A templated, deterministic explanation built entirely from already-known structured
- * fields: componentName, the primary reference's description, and — when the location
+ * fields: componentName, the grouping reference's description, and — when the location
  * was reached via more than one render path — every observed path.
  */
-function buildRootCause(codeLocation: CodeLocation, primaryReference: SourceReference): string {
-  let text = `${codeLocation.componentName}: ${primaryReference.description}`;
+function buildRootCause(codeLocation: CodeLocation, groupingReference: SourceReference): string {
+  let text = `${codeLocation.componentName}: ${groupingReference.description}`;
   if (codeLocation.componentHierarchy.length > 1) {
     const paths = codeLocation.componentHierarchy
       .map((path) => path.map((entry) => entry.componentName).join(' -> '))
@@ -67,9 +71,9 @@ function rangesOverlap(a: readonly [number, number], b: readonly [number, number
 }
 
 /**
- * Pairwise comparison of every group's primary-reference interval against every other
+ * Pairwise comparison of every group's grouping-reference interval against every other
  * group's — O(n^2), trivially fast at this project's single-digit group counts. Two
- * groups conflict when their primary references share a filePath and their lineRanges
+ * groups conflict when their grouping references share a filePath and their lineRanges
  * overlap; detection and reporting only, per Decision 7 — conflicted groups still
  * proceed independently through repairOrder.
  */
@@ -78,8 +82,8 @@ function detectConflicts(groups: IssueGroup[]): ConflictWarning[] {
 
   for (let i = 0; i < groups.length; i += 1) {
     for (let j = i + 1; j < groups.length; j += 1) {
-      const a = getPrimaryReference(groups[i].codeLocation);
-      const b = getPrimaryReference(groups[j].codeLocation);
+      const a = getGroupingReference(groups[i].codeLocation);
+      const b = getGroupingReference(groups[j].codeLocation);
       if (a.filePath === b.filePath && rangesOverlap(a.lineRange, b.lineRange)) {
         conflicts.push({
           groupIds: [groups[i].id, groups[j].id],
@@ -110,8 +114,8 @@ function buildRationale(resolvedCount: number, groups: IssueGroup[], conflicts: 
 }
 
 /**
- * Groups resolved issues into IssueGroups, keyed by primary-reference filePath +
- * lineRange equality; detects conflicts between groups' primary-reference intervals;
+ * Groups resolved issues into IssueGroups, keyed by grouping-reference filePath +
+ * lineRange equality; detects conflicts between groups' grouping-reference intervals;
  * decides a deterministic repair order; and generates an auditable rationale. See
  * docs/repo-state.md Section 9 for the full responsibility boundary this respects:
  * Planning never parses source, generates patches, reviews anything, verifies
@@ -128,7 +132,7 @@ export async function planRepairs(
     id: string;
     issueIds: string[];
     codeLocation: CodeLocation;
-    primaryReference: SourceReference;
+    groupingReference: SourceReference;
   }
   const buildersByKey = new Map<string, GroupBuilder>();
 
@@ -136,16 +140,16 @@ export async function planRepairs(
     const issue = issuesById.get(result.issueId);
     if (!issue) continue; // Every resolved result is expected to reference a real issue.
 
-    const primaryReference = getPrimaryReference(result.codeLocation);
-    const key = groupingKey(primaryReference);
+    const groupingReference = getGroupingReference(result.codeLocation);
+    const key = computeGroupingKey(groupingReference);
 
     let builder = buildersByKey.get(key);
     if (!builder) {
       builder = {
-        id: deriveGroupId(primaryReference),
+        id: deriveGroupId(groupingReference),
         issueIds: [],
         codeLocation: result.codeLocation,
-        primaryReference,
+        groupingReference,
       };
       buildersByKey.set(key, builder);
     }
@@ -162,7 +166,7 @@ export async function planRepairs(
         id: builder.id,
         issueIds: builder.issueIds,
         codeLocation: builder.codeLocation,
-        hypothesizedRootCause: buildRootCause(builder.codeLocation, builder.primaryReference),
+        hypothesizedRootCause: buildRootCause(builder.codeLocation, builder.groupingReference),
         observationSummary: {
           affectedRoutes,
           affectedViewports,

@@ -36,12 +36,14 @@ describe('Code Intelligence engine — real integration against the live Playgro
       const dataRef = location.references.find((r) => r.role === 'data');
       expect(dataRef?.filePath).toBe('playground/src/data/products.ts');
       expect(dataRef?.description).toContain('desk-lamp-walnut.svg');
-      expect(dataRef?.primary).toBe(false);
+      expect(dataRef?.groupingKey).toBe(false);
+      expect(dataRef?.editTarget).toBe(true);
 
       const templateRef = location.references.find((r) => r.role === 'template');
       expect(templateRef?.filePath).toBe('playground/src/components/ProductCard.tsx');
       expect(templateRef?.matchedClassNames).toEqual(['w-full', 'h-48', 'object-cover', 'rounded-t-lg']);
-      expect(templateRef?.primary).toBe(true);
+      expect(templateRef?.groupingKey).toBe(true);
+      expect(templateRef?.editTarget).toBe(false);
     }
   });
 
@@ -105,10 +107,11 @@ describe('Code Intelligence engine — real integration against the live Playgro
     }
   });
 
-  it('marks exactly one reference per CodeLocation as primary', () => {
+  it('marks exactly one reference per CodeLocation as groupingKey and exactly one as editTarget', () => {
     expect(resolvedResults.length).toBeGreaterThan(0);
     for (const result of resolvedResults) {
-      expect(result.codeLocation.references.filter((r) => r.primary), result.issueId).toHaveLength(1);
+      expect(result.codeLocation.references.filter((r) => r.groupingKey), result.issueId).toHaveLength(1);
+      expect(result.codeLocation.references.filter((r) => r.editTarget), result.issueId).toHaveLength(1);
     }
   });
 });
