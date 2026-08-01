@@ -199,6 +199,9 @@ function buildSummary(
     failedIssueGroupIds,
     unresolvedIssueIds,
     noStrategyGroupIds,
+    // TODO(Phase 5): wired to real environment-error tracking once VerificationOutcome
+    // branching (D8) is added.
+    environmentErrorGroupIds: [],
     prResult,
   };
 }
@@ -333,6 +336,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
         failedIssueGroupIds: [],
         unresolvedIssueIds: [],
         noStrategyGroupIds: [],
+        environmentErrorGroupIds: [],
         prResult: null,
       },
       logFilePath: logger.getLogFilePath(),

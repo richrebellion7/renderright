@@ -260,14 +260,53 @@ export interface ReviewResult {
 }
 
 /**
- * The outcome of comparing before/after screenshots for a repaired IssueGroup.
- * Produced by the Verification engine during VERIFYING; consumed by the orchestrator
- * to decide whether the group is VERIFIED or should retry REPAIRING / degrade to
- * FAILED_ISSUE.
+ * One recorded (route, viewport) observation point's detector outcome, post-patch.
+ * Used both for the type-matching detector's primary pass/fail signal
+ * (VerificationResult.perObservationResults) and, with isNewRegression added, for every
+ * other detector's bounded regression check (VerificationResult.regressionCheckResults).
+ */
+export interface DetectorObservationResult {
+  route: string;
+  viewport: string;
+  detectorType: DetectedIssue['type'];
+  issuePresent: boolean;
+}
+
+/**
+ * A regression-check observation: the same detector outcome as
+ * DetectorObservationResult, plus whether the issue firing here is a genuine new
+ * regression (did not fire in the already-computed baseline DetectedIssue[] at this
+ * same point) or a pre-existing, unrelated condition (fired in the baseline too — not
+ * this group's concern, and must not be misreported as a regression this patch caused).
+ */
+export interface RegressionCheckResult extends DetectorObservationResult {
+  isNewRegression: boolean;
+}
+
+/**
+ * The outcome of empirically re-verifying a repaired IssueGroup (Milestone 9): a real,
+ * patched instance of the application was provisioned and observed, not reasoned about
+ * statically. Produced by the Verification engine during VERIFYING; consumed by the
+ * orchestrator to decide whether the group is VERIFIED or should retry REPAIRING /
+ * degrade to FAILED_ISSUE. Only ever constructed for genuine content outcomes — an
+ * environment/infrastructure failure never reaches this far; see VerificationOutcome
+ * (verification engine-local) and RunSummary.environmentErrorGroupIds.
  */
 export interface VerificationResult {
   passed: boolean;
-  pixelDiffScore: number;
+  /** Populated only when !passed — which of the two ways a content check can fail. */
+  failureCategory?: 'original-issue-persists' | 'new-regression-introduced';
+  /** One entry per (route, viewport) the group's observationSummary records, for the
+   * type-matching detector — the primary pass/fail signal. The group's original defect
+   * is resolved only if issuePresent is false at every one of these. */
+  perObservationResults: DetectorObservationResult[];
+  /** One entry per (route, viewport) recorded, per every OTHER registered detector — a
+   * bounded regression check, not an unbounded whole-app scan. */
+  regressionCheckResults: RegressionCheckResult[];
+  /** Supplementary evidence only — never authoritative, never determines `passed`. A
+   * detector-based verdict is precise and explainable; a generic pixel threshold isn't,
+   * now that Detection's detectors exist as real, reusable, deterministic tools. */
+  pixelDiffScore?: number;
   beforeScreenshot: string;
   afterScreenshot: string;
   explanation: string;
@@ -325,6 +364,14 @@ export interface RunSummary {
    * even locate the source) and failedIssueGroupIds (review/verification retries were
    * exhausted after a strategy DID produce a patch). */
   noStrategyGroupIds: string[];
+  /** Groups whose verification could not be attempted at all because provisioning a
+   * patched instance to observe failed for infrastructure reasons — a clean baseline
+   * checkout also failed to build/start, so the failure isn't attributable to the
+   * patch (Milestone 9). Distinct from failedIssueGroupIds (a genuine content check
+   * ran and failed, or was rejected/failed through exhausted retries) — an environment
+   * failure never reaches Repair's retry mechanism and never constructs a
+   * RepairAttemptContext. */
+  environmentErrorGroupIds: string[];
   prResult: PrResult | null;
 }
 
