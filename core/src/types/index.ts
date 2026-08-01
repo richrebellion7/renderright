@@ -153,8 +153,8 @@ export interface SourceReference {
    * 'data' references, which aren't JSX elements and have no classes to report. */
   matchedClassNames?: string[];
   /**
-   * Milestone 7 split (previously a single `primary` flag, which conflated two
-   * different questions): `groupingKey` defines which observations Planning merges
+   * Milestone 7 split (previously a single flag conflating two different questions):
+   * `groupingKey` defines which observations Planning merges
    * into one IssueGroup — a stable identity across multiple instances of the same
    * category of defect. `editTarget` defines which reference(s) Repair should actually
    * modify — the true fix location. These are usually the same reference (text-overflow,

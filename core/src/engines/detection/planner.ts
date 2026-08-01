@@ -6,9 +6,9 @@
 // see docs/repo-state.md for why type-based grouping was a latent bug, not just a stub
 // limitation.
 //
-// Milestone 7: keys off the reference marked `groupingKey`, not the old single
-// `primary` flag — grouping identity and repair target are different questions (see
-// SourceReference's doc comment), and Planning only ever cares about the former.
+// Milestone 7: keys off the reference marked `groupingKey`, not a single flag
+// conflating grouping identity with repair target (see SourceReference's doc comment)
+// — those are different questions, and Planning only ever cares about the former.
 import type {
   CodeLocation,
   ConflictWarning,
