@@ -1,4 +1,4 @@
-import type { CodeLocation, IssueGroup, SourceReference } from '../../../src/types/index.js';
+import type { CodeLocation, IssueGroup, ProposedPatch, SourceReference } from '../../../src/types/index.js';
 
 export function makeReference(overrides: Partial<SourceReference> = {}): SourceReference {
   return {
@@ -31,6 +31,23 @@ export function makeGroup(overrides: Partial<IssueGroup> = {}): IssueGroup {
     codeLocation: makeCodeLocation(),
     hypothesizedRootCause: 'test root cause',
     observationSummary: { affectedRoutes: ['/'], affectedViewports: ['desktop'], observationCount: 1 },
+    ...overrides,
+  };
+}
+
+export function makePatch(overrides: Partial<ProposedPatch> = {}): ProposedPatch {
+  return {
+    diff:
+      '--- a/playground/src/components/Widget.tsx\n' +
+      '+++ b/playground/src/components/Widget.tsx\n' +
+      '@@ -1,1 +1,1 @@\n' +
+      '-old\n' +
+      '+new\n',
+    targetFile: 'playground/src/components/Widget.tsx',
+    explanation: 'test patch',
+    rootCauseFlag: true,
+    strategy: 'deterministic',
+    confidence: 1.0,
     ...overrides,
   };
 }
