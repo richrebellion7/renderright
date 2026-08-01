@@ -28,7 +28,8 @@ function makeReference(overrides: Partial<SourceReference> = {}): SourceReferenc
     filePath: 'playground/src/components/Widget.tsx',
     lineRange: [10, 20],
     description: 'The widget element.',
-    primary: true,
+    groupingKey: true,
+    editTarget: true,
     ...overrides,
   };
 }
@@ -50,7 +51,7 @@ function makeResolved(issue: DetectedIssue, locationOverrides: Partial<CodeLocat
 }
 
 describe('planRepairs — grouping', () => {
-  it('groups issues whose primary reference shares filePath + lineRange into one IssueGroup', async () => {
+  it('groups issues whose groupingKey reference shares filePath + lineRange into one IssueGroup', async () => {
     const issueA = makeIssue({ id: 'a', route: '/', viewport: 'mobile' });
     const issueB = makeIssue({ id: 'b', route: '/', viewport: 'desktop' });
     const resolvedA = makeResolved(issueA);
@@ -63,7 +64,7 @@ describe('planRepairs — grouping', () => {
     expect(plan.repairOrder).toEqual([plan.groups[0].id]);
   });
 
-  it('keeps issues with distinct primary reference locations as separate groups', async () => {
+  it('keeps issues with distinct groupingKey reference locations as separate groups', async () => {
     const issueA = makeIssue({ id: 'a' });
     const issueB = makeIssue({ id: 'b' });
     const resolvedA = makeResolved(issueA, {
@@ -81,21 +82,47 @@ describe('planRepairs — grouping', () => {
     );
   });
 
-  it('groups by the reference marked primary, ignoring non-primary references entirely', async () => {
+  it('groups by the groupingKey reference, ignoring editTarget references entirely (D1 split)', async () => {
     const issueA = makeIssue({ id: 'a' });
     const issueB = makeIssue({ id: 'b' });
-    // Both resolve with a distinct non-primary 'data' reference but the SAME primary
-    // 'template' reference — grouping must key off the primary one only.
+    // Mirrors the real missing-image shape: each issue resolves with a distinct
+    // editTarget 'data' reference (different file/line per product) but the SAME
+    // groupingKey 'template' reference — grouping must key off groupingKey only and
+    // must not be influenced by editTarget varying.
     const resolvedA = makeResolved(issueA, {
       references: [
-        makeReference({ role: 'data', filePath: 'playground/src/data/a.ts', lineRange: [1, 1], primary: false }),
-        makeReference({ role: 'template', filePath: 'playground/src/components/Shared.tsx', lineRange: [5, 5] }),
+        makeReference({
+          role: 'data',
+          filePath: 'playground/src/data/a.ts',
+          lineRange: [1, 1],
+          groupingKey: false,
+          editTarget: true,
+        }),
+        makeReference({
+          role: 'template',
+          filePath: 'playground/src/components/Shared.tsx',
+          lineRange: [5, 5],
+          groupingKey: true,
+          editTarget: false,
+        }),
       ],
     });
     const resolvedB = makeResolved(issueB, {
       references: [
-        makeReference({ role: 'data', filePath: 'playground/src/data/b.ts', lineRange: [2, 2], primary: false }),
-        makeReference({ role: 'template', filePath: 'playground/src/components/Shared.tsx', lineRange: [5, 5] }),
+        makeReference({
+          role: 'data',
+          filePath: 'playground/src/data/b.ts',
+          lineRange: [2, 2],
+          groupingKey: false,
+          editTarget: true,
+        }),
+        makeReference({
+          role: 'template',
+          filePath: 'playground/src/components/Shared.tsx',
+          lineRange: [5, 5],
+          groupingKey: true,
+          editTarget: false,
+        }),
       ],
     });
 
@@ -128,7 +155,7 @@ describe('planRepairs — group id determinism', () => {
     expect(planTwo.groups[0].id).toBe(planOne.groups[0].id);
   });
 
-  it('derives the group id from the primary reference file+line content, not a counter', async () => {
+  it('derives the group id from the groupingKey reference file+line content, not a counter', async () => {
     const issueA = makeIssue({ id: 'a' });
     const resolvedA = makeResolved(issueA, {
       references: [makeReference({ filePath: 'playground/src/components/FeatureBadges.tsx', lineRange: [6, 15] })],
@@ -161,7 +188,7 @@ describe('planRepairs — observationSummary', () => {
 });
 
 describe('planRepairs — hypothesizedRootCause', () => {
-  it('names the component and primary reference description for a single render path', async () => {
+  it('names the component and groupingKey reference description for a single render path', async () => {
     const issue = makeIssue({ id: 'a' });
     const resolved = makeResolved(issue, {
       componentName: 'Widget',
@@ -202,7 +229,7 @@ describe('planRepairs — hypothesizedRootCause', () => {
 });
 
 describe('planRepairs — conflict detection', () => {
-  it('reports a conflict when two groups share a file with overlapping primary-reference line ranges', async () => {
+  it('reports a conflict when two groups share a file with overlapping groupingKey-reference line ranges', async () => {
     const issueA = makeIssue({ id: 'a' });
     const issueB = makeIssue({ id: 'b' });
     const resolvedA = makeResolved(issueA, {

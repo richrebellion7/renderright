@@ -19,16 +19,20 @@ describe('missingImageResolver', () => {
     const dataRef = location.references.find((r) => r.role === 'data');
     expect(dataRef?.filePath).toBe('playground/src/data/products.ts');
     expect(dataRef?.lineRange).toEqual([37, 37]); // real line in the real products.ts
-    expect(dataRef?.primary).toBe(false);
+    expect(dataRef?.groupingKey).toBe(false);
+    expect(dataRef?.editTarget).toBe(true);
 
     const templateRef = location.references.find((r) => r.role === 'template');
     expect(templateRef?.filePath).toBe('playground/src/components/ProductCard.tsx');
     expect(templateRef?.lineRange).toEqual([11, 15]);
     expect(templateRef?.matchedClassNames).toEqual(['w-full', 'h-48', 'object-cover', 'rounded-t-lg']);
-    expect(templateRef?.primary).toBe(true);
+    expect(templateRef?.groupingKey).toBe(true);
+    expect(templateRef?.editTarget).toBe(false);
 
-    // Exactly one reference per CodeLocation must be primary: true (Decision 5).
-    expect(location.references.filter((r) => r.primary)).toHaveLength(1);
+    // Exactly one reference per CodeLocation must be groupingKey: true, and exactly one
+    // (here, a different one) must be editTarget: true (Milestone 7, D1).
+    expect(location.references.filter((r) => r.groupingKey)).toHaveLength(1);
+    expect(location.references.filter((r) => r.editTarget)).toHaveLength(1);
 
     expect(location.componentHierarchy.map((p) => p.map((e) => e.componentName))).toEqual(
       expect.arrayContaining([

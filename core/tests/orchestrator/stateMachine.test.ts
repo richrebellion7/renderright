@@ -95,6 +95,7 @@ describe('runPipeline happy path', () => {
     expect(result.summary.failedCount).toBe(0);
     expect(result.summary.failedIssueGroupIds).toEqual([]);
     expect(result.summary.unresolvedIssueIds).toEqual([]);
+    expect(result.summary.noStrategyGroupIds).toEqual([]);
     expect(result.summary.prResult).not.toBeNull();
     expect(result.summary.prResult?.prUrl).toMatch(/^https:\/\//);
 
@@ -118,19 +119,23 @@ describe('runPipeline happy path', () => {
     const locatingTransitions = transitions.filter((t) => t.toState === 'LOCATING');
     expect(locatingTransitions).toHaveLength(1);
 
-    // Regression guard: Repair's stub keys its hardcoded patch content by the primary
-    // reference's location, not IssueGroup.id (Acceptance Criterion 16) — every group
-    // must get its own distinct diff, not silently fall through to one shared default
-    // because none of the new content-derived ids matched a literal lookup key.
-    const firstProposalPerGroup = new Map<string, string>();
+    // Regression guard: every group must get its own distinct diff, not silently fall
+    // through to a shared default. Also: every real patch this milestone is produced
+    // by a deterministic strategy at confidence 1.0 (Milestone 7, D5/Acceptance
+    // Criterion 3) — the AI-assisted path is a seam, never actually exercised here.
+    const firstProposalPerGroup = new Map<string, { diff: string; strategy: string; confidence: number }>();
     for (const t of transitions.filter((t) => t.event === 'PATCH_PROPOSED')) {
       const groupId = t.payload.groupId as string;
       if (!firstProposalPerGroup.has(groupId)) {
-        firstProposalPerGroup.set(groupId, (t.payload.patch as { diff: string }).diff);
+        firstProposalPerGroup.set(groupId, t.payload.patch as { diff: string; strategy: string; confidence: number });
       }
     }
     expect(firstProposalPerGroup.size).toBe(3);
-    expect(new Set(firstProposalPerGroup.values()).size).toBe(3);
+    expect(new Set([...firstProposalPerGroup.values()].map((p) => p.diff)).size).toBe(3);
+    for (const patch of firstProposalPerGroup.values()) {
+      expect(patch.strategy).toBe('deterministic');
+      expect(patch.confidence).toBe(1.0);
+    }
 
     // DETECTING -> LOCATING -> PLANNING must appear in that order, before any group work.
     const detectingIndex = stateSequence.indexOf('DETECTING');
@@ -143,8 +148,14 @@ describe('runPipeline happy path', () => {
   });
 });
 
-describe('runPipeline forced failure path', () => {
-  it('retries exactly twice then degrades to FAILED_ISSUE, while the run still reaches COMPLETE', async () => {
+describe('runPipeline forced failure path (Milestone 7: retry-avoidance, D9)', () => {
+  // With today's one-strategy-per-defect-type registry, a forced reviewer rejection or
+  // verification failure reaches the D8 "no confident repair possible" outcome after
+  // exactly one retry attempt — not after MAX_RETRIES_PER_GROUP retries as in earlier
+  // milestones' stub. A deterministic strategy is never blindly retried (D9): the retry
+  // IS attempted (logged), but the second proposePatch call refuses to re-invoke the
+  // same strategy and finds no alternative, so it never produces a second patch.
+  it('a forced reviewer rejection produces the D8 outcome after one retry attempt, since no alternative strategy exists for this defect type', async () => {
     const { issues, plan } = await computeRealPlan();
     const targetGroupId = findGroupIdForType(issues, plan, 'horizontal-overflow');
 
@@ -154,18 +165,36 @@ describe('runPipeline forced failure path', () => {
 
     expect(result.finalState).toBe('COMPLETE');
     expect(result.summary.verifiedCount).toBe(2);
-    expect(result.summary.failedCount).toBe(1);
-    expect(result.summary.failedIssueGroupIds).toEqual([targetGroupId]);
+    expect(result.summary.failedCount).toBe(0);
+    expect(result.summary.failedIssueGroupIds).toEqual([]);
+    expect(result.summary.noStrategyGroupIds).toEqual([targetGroupId]);
 
     const transitions = readTransitions(result.logFilePath);
-    const retriesForGroup = transitions.filter((t) => t.event === 'RETRY' && t.payload.groupId === targetGroupId);
-    expect(retriesForGroup).toHaveLength(2);
 
+    // The retry is attempted once (the rejection triggers it) — but the identical
+    // patch is never proposed a second time, because retry-avoidance excludes the
+    // only registered strategy before proposePatch runs again.
+    const retriesForGroup = transitions.filter((t) => t.event === 'RETRY' && t.payload.groupId === targetGroupId);
+    expect(retriesForGroup).toHaveLength(1);
+
+    const proposalsForGroup = transitions.filter(
+      (t) => t.event === 'PATCH_PROPOSED' && t.payload.groupId === targetGroupId,
+    );
+    expect(proposalsForGroup).toHaveLength(1);
+
+    const noStrategy = transitions.filter(
+      (t) => t.event === 'NO_STRATEGY_MATCHED' && t.payload.groupId === targetGroupId,
+    );
+    expect(noStrategy).toHaveLength(1);
+    expect(noStrategy[0].toState).toBe('FAILED_ISSUE');
+    expect(noStrategy[0].fromState).toBe('REPAIRING');
+
+    // No RETRIES_EXHAUSTED for this group — it never got the chance to exhaust
+    // retries; it ran out of alternative strategies instead (a different outcome).
     const exhaustion = transitions.filter(
       (t) => t.event === 'RETRIES_EXHAUSTED' && t.payload.groupId === targetGroupId,
     );
-    expect(exhaustion).toHaveLength(1);
-    expect(exhaustion[0].toState).toBe('FAILED_ISSUE');
+    expect(exhaustion).toHaveLength(0);
 
     // The run must still complete overall despite the one failed group.
     const stateSequence = transitions.map((t) => t.toState);
@@ -182,11 +211,17 @@ describe('runPipeline forced failure path', () => {
     });
 
     expect(result.finalState).toBe('COMPLETE');
-    expect(result.summary.failedIssueGroupIds).toEqual([targetGroupId]);
+    expect(result.summary.noStrategyGroupIds).toEqual([targetGroupId]);
+    expect(result.summary.failedIssueGroupIds).toEqual([]);
 
     const transitions = readTransitions(result.logFilePath);
     const retriesForGroup = transitions.filter((t) => t.event === 'RETRY' && t.payload.groupId === targetGroupId);
-    expect(retriesForGroup).toHaveLength(2);
+    expect(retriesForGroup).toHaveLength(1);
+
+    const noStrategy = transitions.filter(
+      (t) => t.event === 'NO_STRATEGY_MATCHED' && t.payload.groupId === targetGroupId,
+    );
+    expect(noStrategy).toHaveLength(1);
   });
 });
 

@@ -108,7 +108,7 @@ export interface IssueGroup {
 }
 
 /**
- * A warning that two IssueGroups' primary references touch the same file with
+ * A warning that two IssueGroups' groupingKey references touch the same file with
  * overlapping line ranges (Milestone 6). Detection and reporting only — Planning does
  * not attempt to merge, reorder around, or otherwise resolve conflicts automatically;
  * conflicted groups still proceed independently through repairOrder.
@@ -152,10 +152,21 @@ export interface SourceReference {
   /** Static Tailwind classes found on the referenced element, if any — omitted for
    * 'data' references, which aren't JSX elements and have no classes to report. */
   matchedClassNames?: string[];
-  /** Whether this is the actionable reference for Repair and for Planning's grouping/
-   * conflict-detection keys (Milestone 6). Exactly one reference per CodeLocation must
-   * be primary: true — resolvers are responsible for setting this correctly. */
-  primary: boolean;
+  /**
+   * Milestone 7 split (previously a single flag conflating two different questions):
+   * `groupingKey` defines which observations Planning merges
+   * into one IssueGroup — a stable identity across multiple instances of the same
+   * category of defect. `editTarget` defines which reference(s) Repair should actually
+   * modify — the true fix location. These are usually the same reference (text-overflow,
+   * horizontal-overflow), but not always: for missing-image, the stable grouping
+   * identity is the template reference (ProductCard.tsx's <img>, correct code, reused
+   * across every broken-image instance), while the correct edit target is the data
+   * reference (products.ts, the actual mistake). Exactly one reference per CodeLocation
+   * must be groupingKey: true, and exactly one (possibly the same one) must be
+   * editTarget: true — resolvers are responsible for setting both correctly.
+   */
+  groupingKey: boolean;
+  editTarget: boolean;
 }
 
 /**
@@ -211,6 +222,15 @@ export interface ProposedPatch {
   targetFile: string;
   explanation: string;
   rootCauseFlag: boolean;
+  /** How this patch was produced (Milestone 7). Only 'deterministic' is ever actually
+   * produced this milestone — 'ai-generated' exists for the AI-assisted fallback path
+   * that is designed as a real, testable seam but not wired to a model this milestone. */
+  strategy: 'deterministic' | 'ai-generated';
+  /** A matched deterministic strategy always produces 1.0 — binary and provably correct
+   * by construction, the same reasoning already applied to Detection's and Code
+   * Intelligence's deterministic cases. Confidence handling for the AI path is deferred
+   * along with the path itself. */
+  confidence: number;
 }
 
 /**
@@ -283,5 +303,29 @@ export interface RunSummary {
    * them (Milestone 6) — distinct from failedIssueGroupIds, which covers groups that
    * were located but exhausted repair/verification retries. */
   unresolvedIssueIds: string[];
+  /** Groups for which no registered repair strategy could confidently produce a fix —
+   * on the first attempt (no strategy matched the group's structural shape at all) or
+   * on a retry (no OTHER strategy exists once the previously-tried one is excluded, per
+   * Milestone 7's retry-avoidance rule). Distinct from both unresolvedIssueIds (couldn't
+   * even locate the source) and failedIssueGroupIds (review/verification retries were
+   * exhausted after a strategy DID produce a patch). */
+  noStrategyGroupIds: string[];
   prResult: PrResult | null;
+}
+
+/**
+ * Structured context passed into Repair's proposePatch on a retry, constructed by the
+ * orchestrator from the existing ReviewResult/VerificationResult shapes (Milestone 7;
+ * neither of those two types changes). Gives Repair's retry-avoidance logic (a
+ * deterministic strategy must never be blindly retried after a rejection/failure,
+ * since it would just reproduce the identical patch) something structured to
+ * pattern-match on, rather than parsing a free-text hint.
+ */
+export interface RepairAttemptContext {
+  attemptNumber: number;
+  previousStrategyId?: string;
+  previousPatchDiff?: string;
+  failureReason: 'review-rejected' | 'verification-failed';
+  reviewConcerns?: string[];
+  verificationExplanation?: string;
 }

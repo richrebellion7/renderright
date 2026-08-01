@@ -2,6 +2,7 @@ import type {
   DetectedIssue,
   IssueGroup,
   LocationResolutionResult,
+  RepairAttemptContext,
   RepairPlan,
   RunState,
   RunSummary,
@@ -12,6 +13,7 @@ import { detectIssues } from '../engines/detection/index.js';
 import { planRepairs } from '../engines/detection/planner.js';
 import { locateAll } from '../engines/codeIntelligence/index.js';
 import { proposePatch } from '../engines/repair/index.js';
+import { NoConfidentRepairError } from '../engines/repair/types.js';
 import { reviewPatch } from '../engines/repair/reviewer.js';
 import { verifyPatch } from '../engines/verification/index.js';
 import { generatePr } from '../engines/github/index.js';
@@ -31,7 +33,7 @@ export interface RunPipelineOptions {
 }
 
 /** What a single IssueGroup's journey through REPAIRING/REVIEWING/VERIFYING resolved to. */
-type GroupOutcome = 'VERIFIED' | 'FAILED_ISSUE';
+type GroupOutcome = 'VERIFIED' | 'FAILED_ISSUE' | 'NO_STRATEGY';
 
 /** Result of running the full pipeline once. */
 export interface RunResult {
@@ -61,19 +63,40 @@ function transition(
  * LOCATING no longer happens here (Milestone 6) — it's a top-level, single-pass,
  * non-retry-eligible step that runs once for the whole run, before PLANNING; every
  * group this function receives already carries its resolved codeLocation.
+ *
+ * Milestone 7: Repair can also refuse to produce a patch at all — no registered
+ * strategy matched the group's structural shape, or (on a retry) no alternative to the
+ * already-tried one exists (D8/D9). That's routed directly to FAILED_ISSUE via a
+ * dedicated NO_STRATEGY_MATCHED edge, distinct from RETRIES_EXHAUSTED (a strategy DID
+ * produce a patch, but review/verification rejected it every time) — see
+ * RunSummary.noStrategyGroupIds vs failedIssueGroupIds.
  */
 async function processIssueGroup(
   group: IssueGroup,
+  issueType: DetectedIssue['type'] | undefined,
   logger: RunLogger,
   incomingState: RunState,
   options: RunPipelineOptions,
 ): Promise<{ finalState: RunState; outcome: GroupOutcome }> {
   let currentState = incomingState;
   let retriesUsed = 0;
-  let revisionInstruction: string | undefined;
+  let attemptContext: RepairAttemptContext | undefined;
 
   while (true) {
-    const patch = await proposePatch(group, group.codeLocation, revisionInstruction);
+    let patch;
+    try {
+      patch = await proposePatch(group, attemptContext);
+    } catch (error) {
+      if (error instanceof NoConfidentRepairError) {
+        currentState = transition(logger, currentState, 'FAILED_ISSUE', 'NO_STRATEGY_MATCHED', {
+          groupId: group.id,
+          reason: error.message,
+        });
+        return { finalState: currentState, outcome: 'NO_STRATEGY' };
+      }
+      throw error;
+    }
+
     currentState = transition(logger, currentState, 'REVIEWING', 'PATCH_PROPOSED', {
       groupId: group.id,
       patch,
@@ -86,7 +109,13 @@ async function processIssueGroup(
     if (!reviewResult.approved) {
       if (retriesUsed < MAX_RETRIES_PER_GROUP) {
         retriesUsed += 1;
-        revisionInstruction = reviewResult.revisionInstruction;
+        attemptContext = {
+          attemptNumber: retriesUsed + 1,
+          previousStrategyId: issueType,
+          previousPatchDiff: patch.diff,
+          failureReason: 'review-rejected',
+          reviewConcerns: reviewResult.concerns,
+        };
         currentState = transition(logger, currentState, 'REPAIRING', 'RETRY', {
           groupId: group.id,
           reason: 'review-rejected',
@@ -119,7 +148,13 @@ async function processIssueGroup(
 
     if (retriesUsed < MAX_RETRIES_PER_GROUP) {
       retriesUsed += 1;
-      revisionInstruction = `Verification failed: ${verificationResult.explanation}`;
+      attemptContext = {
+        attemptNumber: retriesUsed + 1,
+        previousStrategyId: issueType,
+        previousPatchDiff: patch.diff,
+        failureReason: 'verification-failed',
+        verificationExplanation: verificationResult.explanation,
+      };
       currentState = transition(logger, currentState, 'REPAIRING', 'RETRY', {
         groupId: group.id,
         reason: 'verification-failed',
@@ -151,6 +186,9 @@ function buildSummary(
   const failedIssueGroupIds = [...groupOutcomes.entries()]
     .filter(([, outcome]) => outcome === 'FAILED_ISSUE')
     .map(([groupId]) => groupId);
+  const noStrategyGroupIds = [...groupOutcomes.entries()]
+    .filter(([, outcome]) => outcome === 'NO_STRATEGY')
+    .map(([groupId]) => groupId);
 
   return {
     totalIssuesDetected,
@@ -160,6 +198,7 @@ function buildSummary(
     failedCount,
     failedIssueGroupIds,
     unresolvedIssueIds,
+    noStrategyGroupIds,
     prResult,
   };
 }
@@ -254,8 +293,16 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
         throw new Error(`RepairPlan.repairOrder references unknown group id: ${groupId}`);
       }
 
+      // Every member issue of a group is expected to share one DetectedIssue.type in
+      // practice (grouping is by resolved-location equality, but Detection's
+      // detectors and Code Intelligence's resolvers are both type-specific, so
+      // different types never structurally resolve to the same location for the known
+      // real defects) — used only to populate RepairAttemptContext.previousStrategyId
+      // on a retry (D10), not to drive any dispatch decision itself.
+      const issueType = issuesById.get(group.issueIds[0])?.type;
+
       currentState = transition(logger, currentState, 'REPAIRING', 'GROUP_START', { groupId: group.id });
-      const result = await processIssueGroup(group, logger, currentState, options);
+      const result = await processIssueGroup(group, issueType, logger, currentState, options);
       currentState = result.finalState;
       groupOutcomes.set(group.id, result.outcome);
     }
@@ -285,6 +332,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
         failedCount: 0,
         failedIssueGroupIds: [],
         unresolvedIssueIds: [],
+        noStrategyGroupIds: [],
         prResult: null,
       },
       logFilePath: logger.getLogFilePath(),
