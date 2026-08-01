@@ -21,8 +21,15 @@ export const textOverflowDetector: Detector = {
       if (!isH3Element(element.selector)) continue;
 
       const measurement = measureOverflow(element.scrollWidth, element.clientWidth);
+      // scrollWidth > clientWidth alone doesn't mean the text visually escapes its box:
+      // scrollWidth reports the unclipped intrinsic content width regardless of CSS
+      // clipping, so a `.truncate`-style fix (overflow: hidden) still measures as
+      // "overflowing" even though nothing is visible outside the box. Only `visible` (the
+      // default, and the only other value present anywhere in this repository today)
+      // lets content actually escape; that's the real condition for this defect.
+      const isVisuallyEscaping = element.computedStyle.overflow === 'visible';
 
-      if (exceedsNoiseFloor(measurement, MIN_OVERFLOW_PX)) {
+      if (isVisuallyEscaping && exceedsNoiseFloor(measurement, MIN_OVERFLOW_PX)) {
         issues.push({
           id: `issue-text-overflow-${routeSlug(capture.route)}-${capture.viewport}-${index}`,
           type: 'text-overflow',

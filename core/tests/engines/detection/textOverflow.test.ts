@@ -67,4 +67,11 @@ describe('textOverflowDetector', () => {
     const capture = makeCapture([makeElement({ selector: 'img[alt="X"]', scrollWidth: 500, clientWidth: 100 })]);
     expect(textOverflowDetector.detect(capture)).toHaveLength(0);
   });
+
+  it('does not flag geometry overflow that is clipped (overflow: hidden), since the content never visually escapes its box', () => {
+    const capture = makeCapture([
+      makeElement({ scrollWidth: 200, clientWidth: 100, computedStyle: { flexWrap: 'nowrap', overflow: 'hidden' } }),
+    ]);
+    expect(textOverflowDetector.detect(capture)).toHaveLength(0);
+  });
 });

@@ -4,6 +4,7 @@ import type {
   LocationResolutionResult,
   RepairAttemptContext,
   RepairPlan,
+  RunCapture,
   RunState,
   RunSummary,
 } from '../types/index.js';
@@ -25,15 +26,25 @@ import { generatePr } from '../engines/github/index.js';
  * (real AST resolution against the live Playground never actually fails, so this is
  * the only way to exercise the LOCATING -> FAILED_ISSUE edge deterministically). Never
  * set by the CLI — production runs always leave this undefined.
+ *
+ * 'verification-environment' (Milestone 9) is unlike 'verification': it never runs real
+ * provisioning at all, because there is no safe, fast, deterministic way to make a real
+ * git worktree/dev-server sequence genuinely fail in a test. It exists solely to
+ * exercise the orchestrator's ENVIRONMENT_ERROR routing itself — that a real
+ * environment-error VerificationOutcome goes straight to FAILED_ISSUE without ever
+ * constructing a RepairAttemptContext or entering the RETRY loop. The classification
+ * logic that decides content-failure vs. environment-failure in the first place
+ * (classifyFromBaselineOutcome) is separately unit-tested against real provisioning
+ * paths in the verification engine's own test suite.
  */
 export interface RunPipelineOptions {
   testOnlyFailure?:
-    | { issueGroupId: string; stage: 'reviewer' | 'verification' }
+    | { issueGroupId: string; stage: 'reviewer' | 'verification' | 'verification-environment' }
     | { stage: 'locating'; issueType: DetectedIssue['type'] };
 }
 
 /** What a single IssueGroup's journey through REPAIRING/REVIEWING/VERIFYING resolved to. */
-type GroupOutcome = 'VERIFIED' | 'FAILED_ISSUE' | 'NO_STRATEGY';
+type GroupOutcome = 'VERIFIED' | 'FAILED_ISSUE' | 'NO_STRATEGY' | 'ENVIRONMENT_ERROR';
 
 /** Result of running the full pipeline once. */
 export interface RunResult {
@@ -70,10 +81,19 @@ function transition(
  * dedicated NO_STRATEGY_MATCHED edge, distinct from RETRIES_EXHAUSTED (a strategy DID
  * produce a patch, but review/verification rejected it every time) — see
  * RunSummary.noStrategyGroupIds vs failedIssueGroupIds.
+ *
+ * Milestone 9: Verification can also fail for infrastructure reasons unrelated to the
+ * patch's content — a clean baseline build/start also fails, so a running instance
+ * could never be provisioned to observe. That's routed directly to FAILED_ISSUE via a
+ * dedicated ENVIRONMENT_ERROR edge, which — unlike a genuine content-check failure —
+ * never constructs a RepairAttemptContext and never touches the RETRY loop below; see
+ * RunSummary.environmentErrorGroupIds vs failedIssueGroupIds.
  */
 async function processIssueGroup(
   group: IssueGroup,
   issueType: DetectedIssue['type'] | undefined,
+  baselineIssues: DetectedIssue[],
+  baselineCaptures: RunCapture[],
   logger: RunLogger,
   incomingState: RunState,
   options: RunPipelineOptions,
@@ -134,9 +154,37 @@ async function processIssueGroup(
 
     currentState = transition(logger, currentState, 'VERIFYING', 'REVIEW_APPROVED', { groupId: group.id });
 
+    if (issueType === undefined) {
+      throw new Error(
+        `Group ${group.id} has no resolvable issue type — every member issue is expected to share one ` +
+          'DetectedIssue.type by construction of how groups are formed (see planner.ts).',
+      );
+    }
+
     const forceFail =
       options.testOnlyFailure?.stage === 'verification' && options.testOnlyFailure.issueGroupId === group.id;
-    const verificationResult = await verifyPatch(patch, group, { forceFail });
+    const forceEnvironmentError =
+      options.testOnlyFailure?.stage === 'verification-environment' &&
+      options.testOnlyFailure.issueGroupId === group.id;
+    const verificationOutcome = await verifyPatch(patch, group, issueType, baselineIssues, baselineCaptures, {
+      forceFail,
+      forceEnvironmentError,
+    });
+
+    if (verificationOutcome.kind === 'environment-error') {
+      // Infrastructure failure, not a content failure: a clean baseline build/start also
+      // failed, so this is never attributable to the patch. Routes straight to
+      // FAILED_ISSUE — no RepairAttemptContext, no RETRY, Repair's retry mechanism is
+      // never touched.
+      currentState = transition(logger, currentState, 'FAILED_ISSUE', 'ENVIRONMENT_ERROR', {
+        groupId: group.id,
+        detail: verificationOutcome.detail,
+        retriesAttempted: verificationOutcome.retriesAttempted,
+      });
+      return { finalState: currentState, outcome: 'ENVIRONMENT_ERROR' };
+    }
+
+    const verificationResult = verificationOutcome.result;
 
     if (verificationResult.passed) {
       currentState = transition(logger, currentState, 'VERIFIED', 'VERIFICATION_PASSED', {
@@ -189,6 +237,9 @@ function buildSummary(
   const noStrategyGroupIds = [...groupOutcomes.entries()]
     .filter(([, outcome]) => outcome === 'NO_STRATEGY')
     .map(([groupId]) => groupId);
+  const environmentErrorGroupIds = [...groupOutcomes.entries()]
+    .filter(([, outcome]) => outcome === 'ENVIRONMENT_ERROR')
+    .map(([groupId]) => groupId);
 
   return {
     totalIssuesDetected,
@@ -199,6 +250,7 @@ function buildSummary(
     failedIssueGroupIds,
     unresolvedIssueIds,
     noStrategyGroupIds,
+    environmentErrorGroupIds,
     prResult,
   };
 }
@@ -302,7 +354,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
       const issueType = issuesById.get(group.issueIds[0])?.type;
 
       currentState = transition(logger, currentState, 'REPAIRING', 'GROUP_START', { groupId: group.id });
-      const result = await processIssueGroup(group, issueType, logger, currentState, options);
+      const result = await processIssueGroup(group, issueType, issues, captures, logger, currentState, options);
       currentState = result.finalState;
       groupOutcomes.set(group.id, result.outcome);
     }
@@ -333,6 +385,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
         failedIssueGroupIds: [],
         unresolvedIssueIds: [],
         noStrategyGroupIds: [],
+        environmentErrorGroupIds: [],
         prResult: null,
       },
       logFilePath: logger.getLogFilePath(),

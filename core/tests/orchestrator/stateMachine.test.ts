@@ -225,6 +225,53 @@ describe('runPipeline forced failure path (Milestone 7: retry-avoidance, D9)', (
   });
 });
 
+describe('runPipeline VERIFYING -> FAILED_ISSUE environment-error edge (Milestone 9)', () => {
+  it('routes an environment-error outcome directly to FAILED_ISSUE, distinct from a content failure — no retry, no RepairAttemptContext, other groups unaffected', async () => {
+    const { issues, plan } = await computeRealPlan();
+    const targetGroupId = findGroupIdForType(issues, plan, 'missing-image');
+
+    const result = await runPipeline({
+      testOnlyFailure: { issueGroupId: targetGroupId, stage: 'verification-environment' },
+    });
+
+    expect(result.finalState).toBe('COMPLETE');
+    // Distinct bucket from both failedIssueGroupIds (content check ran and failed /
+    // retries exhausted) and noStrategyGroupIds (no strategy matched) — an
+    // environment-error never touches either.
+    expect(result.summary.environmentErrorGroupIds).toEqual([targetGroupId]);
+    expect(result.summary.failedIssueGroupIds).toEqual([]);
+    expect(result.summary.noStrategyGroupIds).toEqual([]);
+    expect(result.summary.verifiedCount).toBe(2);
+
+    const transitions = readTransitions(result.logFilePath);
+
+    const environmentErrorTransitions = transitions.filter(
+      (t) => t.event === 'ENVIRONMENT_ERROR' && t.payload.groupId === targetGroupId,
+    );
+    expect(environmentErrorTransitions).toHaveLength(1);
+    expect(environmentErrorTransitions[0].fromState).toBe('VERIFYING');
+    expect(environmentErrorTransitions[0].toState).toBe('FAILED_ISSUE');
+
+    // No retry ever fires for this group: an environment-error never constructs a
+    // RepairAttemptContext or enters the RETRY loop, unlike a genuine content failure.
+    const retriesForGroup = transitions.filter((t) => t.event === 'RETRY' && t.payload.groupId === targetGroupId);
+    expect(retriesForGroup).toHaveLength(0);
+
+    const proposalsForGroup = transitions.filter(
+      (t) => t.event === 'PATCH_PROPOSED' && t.payload.groupId === targetGroupId,
+    );
+    expect(proposalsForGroup).toHaveLength(1);
+
+    // The run still completes normally overall, and other groups reach VERIFIED
+    // untouched by this one group's environment error.
+    const stateSequence = transitions.map((t) => t.toState);
+    expect(stateSequence[stateSequence.length - 1]).toBe('COMPLETE');
+    expect(stateSequence).toContain('PR_GENERATION');
+    const verifiedTransitions = transitions.filter((t) => t.event === 'VERIFICATION_PASSED');
+    expect(verifiedTransitions).toHaveLength(2);
+  });
+});
+
 describe('runPipeline LOCATING -> FAILED_ISSUE edge (Milestone 6)', () => {
   it('routes every unresolved issue of a type directly to FAILED_ISSUE, without affecting other groups', async () => {
     const result = await runPipeline({
