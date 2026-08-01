@@ -9,3 +9,10 @@ core/logs/
 
 # Captured run screenshots — run artifacts, not source
 core/screenshots/
+
+# Verification engine's disposable git worktrees (Milestone 9) — always torn down
+# after use, but ignored defensively. Deliberately placed inside the repo tree rather
+# than the OS temp dir: on this environment, the OS temp dir resolves through a
+# Windows short-name path component that breaks Vite/esbuild's module resolution when
+# combined with a junction-linked node_modules (confirmed empirically).
+core/.verify-worktrees/
