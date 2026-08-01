@@ -196,6 +196,9 @@ function killProcessTree(child: ChildProcess): void {
   }
 }
 
+const TEARDOWN_RETRY_ATTEMPTS = 10;
+const TEARDOWN_RETRY_DELAY_MS = 500;
+
 /**
  * Guaranteed teardown — always invoked (success or failure path, via caller try/finally
  * or explicit calls in both provisionEnvironment.ts and baselineComparison.ts) so no
@@ -205,12 +208,19 @@ function killProcessTree(child: ChildProcess): void {
  * an orphaned (mostly-empty) directory otherwise — so this always finishes with an
  * unconditional filesystem removal pass regardless of whether git's own removal
  * succeeded.
+ *
+ * Retries that removal pass a few times with a short delay: confirmed empirically that
+ * `taskkill` can return before Windows has actually released the killed process's file
+ * handles on the worktree directory, so an immediate removal attempt can silently fail
+ * even though the process really is gone a moment later.
  */
 export async function teardown(worktreeDir: string | undefined, serverProcess: ChildProcess | undefined): Promise<void> {
   if (serverProcess) {
     killProcessTree(serverProcess);
   }
-  if (worktreeDir) {
+  if (!worktreeDir) return;
+
+  for (let attempt = 1; attempt <= TEARDOWN_RETRY_ATTEMPTS; attempt += 1) {
     try {
       execFileSync('git', ['worktree', 'remove', '--force', worktreeDir], { cwd: REPO_ROOT, stdio: 'pipe' });
     } catch {
@@ -219,12 +229,26 @@ export async function teardown(worktreeDir: string | undefined, serverProcess: C
     try {
       rmSync(worktreeDir, { recursive: true, force: true });
     } catch {
-      // Best effort — nothing more we can do.
+      // Best effort — retried below if the directory still exists.
     }
-    try {
-      execFileSync('git', ['worktree', 'prune'], { cwd: REPO_ROOT, stdio: 'pipe' });
-    } catch {
-      // Best effort.
+    if (!existsSync(worktreeDir)) break;
+    if (attempt < TEARDOWN_RETRY_ATTEMPTS) {
+      await delay(TEARDOWN_RETRY_DELAY_MS);
     }
+  }
+
+  if (existsSync(worktreeDir)) {
+    // Exhausted every retry — surface this rather than swallowing it silently. Not
+    // fatal (mkdtempSync always gives the next attempt its own fresh directory), but a
+    // worktree this stubborn is worth knowing about rather than accumulating unnoticed.
+    console.warn(
+      `renderright: failed to remove verification worktree ${worktreeDir} after ${TEARDOWN_RETRY_ATTEMPTS} attempts; it may need manual cleanup.`,
+    );
+  }
+
+  try {
+    execFileSync('git', ['worktree', 'prune'], { cwd: REPO_ROOT, stdio: 'pipe' });
+  } catch {
+    // Best effort.
   }
 }
