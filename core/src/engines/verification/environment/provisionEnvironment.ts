@@ -7,7 +7,7 @@ import type { ProposedPatch } from '../../../types/index.js';
 import type { ProvisioningResult } from '../types.js';
 import { BuildStartFailure } from '../types.js';
 import { classifyBuildFailure } from './baselineComparison.js';
-import { VERIFICATION_BASE_URL, VERIFICATION_PORT } from './ports.js';
+import { allocateVerificationPort, verificationBaseUrl } from './ports.js';
 import { createWorktreeWithDependencies, startServer, teardown, waitForAppReady } from './serverLifecycle.js';
 
 // Small, bounded budget for TRANSIENT infrastructure issues (a flaky worktree
@@ -36,14 +36,16 @@ export async function provisionEnvironment(patch: ProposedPatch): Promise<Provis
 
     try {
       worktreeDir = createWorktreeWithDependencies(patch.diff);
-      serverProcess = startServer(worktreeDir, VERIFICATION_PORT);
-      await waitForAppReady(VERIFICATION_BASE_URL, serverProcess);
+      const port = await allocateVerificationPort();
+      const baseUrl = verificationBaseUrl(port);
+      serverProcess = startServer(worktreeDir, port);
+      await waitForAppReady(baseUrl, serverProcess);
 
       const readyWorktreeDir = worktreeDir;
       const readyServerProcess = serverProcess;
       return {
         kind: 'ready',
-        baseUrl: VERIFICATION_BASE_URL,
+        baseUrl,
         cleanup: () => teardown(readyWorktreeDir, readyServerProcess),
       };
     } catch (error) {

@@ -2,7 +2,7 @@
 // proactively, so the common (happy) path never pays for a second worktree cycle.
 import type { ChildProcess } from 'node:child_process';
 import type { BaselineComparisonResult } from '../types.js';
-import { VERIFICATION_BASE_URL, VERIFICATION_PORT } from './ports.js';
+import { allocateVerificationPort, verificationBaseUrl } from './ports.js';
 import { createWorktreeWithDependencies, startServer, teardown, waitForAppReady } from './serverLifecycle.js';
 
 /**
@@ -29,10 +29,11 @@ export function classifyFromBaselineOutcome(baselineSucceeded: boolean, patchFai
 
 /**
  * Creates a second, separate worktree from the same HEAD with no patch applied and
- * attempts the same build/start sequence. The patched attempt's server/worktree is
+ * attempts the same build/start sequence, on its own freshly-allocated port — never
+ * assumed to match the patched attempt's port, since that attempt's server/worktree is
  * already torn down by the time this runs (provisionEnvironment tears down before
- * calling this), so reusing the same verification port is safe — the two attempts
- * never run concurrently.
+ * calling this) and, independently, other concurrent verification attempts (a
+ * different IssueGroup, a different test file) may already be using ports of their own.
  */
 export async function classifyBuildFailure(patchFailureDetail: string): Promise<BaselineComparisonResult> {
   let worktreeDir: string | undefined;
@@ -41,8 +42,9 @@ export async function classifyBuildFailure(patchFailureDetail: string): Promise<
 
   try {
     worktreeDir = createWorktreeWithDependencies(undefined);
-    serverProcess = startServer(worktreeDir, VERIFICATION_PORT);
-    await waitForAppReady(VERIFICATION_BASE_URL, serverProcess);
+    const port = await allocateVerificationPort();
+    serverProcess = startServer(worktreeDir, port);
+    await waitForAppReady(verificationBaseUrl(port), serverProcess);
     baselineSucceeded = true;
   } catch {
     baselineSucceeded = false;
