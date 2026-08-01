@@ -26,10 +26,20 @@ import { generatePr } from '../engines/github/index.js';
  * (real AST resolution against the live Playground never actually fails, so this is
  * the only way to exercise the LOCATING -> FAILED_ISSUE edge deterministically). Never
  * set by the CLI — production runs always leave this undefined.
+ *
+ * 'verification-environment' (Milestone 9) is unlike 'verification': it never runs real
+ * provisioning at all, because there is no safe, fast, deterministic way to make a real
+ * git worktree/dev-server sequence genuinely fail in a test. It exists solely to
+ * exercise the orchestrator's ENVIRONMENT_ERROR routing itself — that a real
+ * environment-error VerificationOutcome goes straight to FAILED_ISSUE without ever
+ * constructing a RepairAttemptContext or entering the RETRY loop. The classification
+ * logic that decides content-failure vs. environment-failure in the first place
+ * (classifyFromBaselineOutcome) is separately unit-tested against real provisioning
+ * paths in the verification engine's own test suite.
  */
 export interface RunPipelineOptions {
   testOnlyFailure?:
-    | { issueGroupId: string; stage: 'reviewer' | 'verification' }
+    | { issueGroupId: string; stage: 'reviewer' | 'verification' | 'verification-environment' }
     | { stage: 'locating'; issueType: DetectedIssue['type'] };
 }
 
@@ -153,8 +163,12 @@ async function processIssueGroup(
 
     const forceFail =
       options.testOnlyFailure?.stage === 'verification' && options.testOnlyFailure.issueGroupId === group.id;
+    const forceEnvironmentError =
+      options.testOnlyFailure?.stage === 'verification-environment' &&
+      options.testOnlyFailure.issueGroupId === group.id;
     const verificationOutcome = await verifyPatch(patch, group, issueType, baselineIssues, baselineCaptures, {
       forceFail,
+      forceEnvironmentError,
     });
 
     if (verificationOutcome.kind === 'environment-error') {

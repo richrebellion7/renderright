@@ -22,9 +22,18 @@ import { compareAgainstBaseline } from './evaluation/compareAgainstBaseline.js';
  * than bypassing the check entirely, so the resulting VerificationResult stays
  * structurally reasoned. Never applies to an environment-error outcome — forcing a
  * content check to fail presupposes a content check actually ran.
+ *
+ * `forceEnvironmentError` is different in kind: there is no safe, fast, deterministic
+ * way to make a real git worktree/dev-server sequence genuinely fail on demand, so this
+ * short-circuits before any real provisioning is attempted at all — unlike forceFail,
+ * which still runs the real check. It exists purely so the orchestrator's
+ * ENVIRONMENT_ERROR routing can be exercised deterministically; real classification
+ * logic (content-failure vs. environment-failure) is exercised for real elsewhere, via
+ * provisionEnvironment/baselineComparison's own tests.
  */
 export interface VerifyPatchOptions {
   forceFail?: boolean;
+  forceEnvironmentError?: boolean;
 }
 
 function pickCapture(
@@ -55,6 +64,15 @@ export async function verifyPatch(
   baselineCaptures: readonly RunCapture[],
   options: VerifyPatchOptions = {},
 ): Promise<VerificationOutcome> {
+  if (options.forceEnvironmentError) {
+    return {
+      kind: 'environment-error',
+      detail:
+        'Simulated environment failure (test-only injection): a clean baseline checkout also failed to build/start.',
+      retriesAttempted: 0,
+    };
+  }
+
   const provisioning = await provisionEnvironment(patch);
 
   if (provisioning.kind === 'failed') {
