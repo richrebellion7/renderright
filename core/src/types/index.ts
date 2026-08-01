@@ -218,30 +218,45 @@ export type LocationResolutionResult =
  * REPAIRING; consumed by the Reviewer (REVIEWING) and, once approved, by Verification.
  */
 export interface ProposedPatch {
-  diff: string;
-  targetFile: string;
-  explanation: string;
-  rootCauseFlag: boolean;
+  readonly diff: string;
+  readonly targetFile: string;
+  readonly explanation: string;
+  readonly rootCauseFlag: boolean;
   /** How this patch was produced (Milestone 7). Only 'deterministic' is ever actually
    * produced this milestone — 'ai-generated' exists for the AI-assisted fallback path
    * that is designed as a real, testable seam but not wired to a model this milestone. */
-  strategy: 'deterministic' | 'ai-generated';
+  readonly strategy: 'deterministic' | 'ai-generated';
   /** A matched deterministic strategy always produces 1.0 — binary and provably correct
    * by construction, the same reasoning already applied to Detection's and Code
    * Intelligence's deterministic cases. Confidence handling for the AI path is deferred
    * along with the path itself. */
-  confidence: number;
+  readonly confidence: number;
+}
+
+/**
+ * One structural consistency check's verdict against a single (IssueGroup,
+ * ProposedPatch) pair (Milestone 8). Produced by a ReviewCheck; aggregated into
+ * ReviewResult.findings — one entry per registered check, not just failures, so the
+ * full evidence trail is visible regardless of the overall verdict.
+ */
+export interface ReviewFinding {
+  checkName: string;
+  passed: boolean;
+  detail: string;
 }
 
 /**
  * The Reviewer's verdict on a ProposedPatch. Produced during REVIEWING; consumed by
  * the orchestrator to decide whether to advance to VERIFYING or retry REPAIRING with
- * revisionInstruction as feedback.
+ * revisionInstruction as feedback. `findings` (Milestone 8) is the structured,
+ * evidence-first source of truth; `concerns`/`revisionInstruction` continue to be
+ * derived from it for compatibility with existing consumers.
  */
 export interface ReviewResult {
   approved: boolean;
   concerns: string[];
   revisionInstruction?: string;
+  findings: ReviewFinding[];
 }
 
 /**
@@ -327,5 +342,10 @@ export interface RepairAttemptContext {
   previousPatchDiff?: string;
   failureReason: 'review-rejected' | 'verification-failed';
   reviewConcerns?: string[];
+  /** Structured findings behind a review-rejected failure (Milestone 8), alongside the
+   * existing prose-only reviewConcerns — gives Repair's retry-avoidance logic something
+   * to pattern-match on beyond free text, without changing the field it already relies
+   * on. */
+  reviewFindings?: ReviewFinding[];
   verificationExplanation?: string;
 }
