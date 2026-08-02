@@ -20,3 +20,22 @@ export interface ReportContent {
   title: string;
   nodes: ContentNode[];
 }
+
+/**
+ * Thrown by githubClient.ts when required GitHub configuration (auth token, target
+ * repository) is absent from the environment. This is a routine runtime condition, not
+ * an implementation failure — mirrors NoConfidentRepairError (Repair) and
+ * BuildStartFailure (Verification) as a distinct, caught-by-name control-flow signal.
+ * github/index.ts catches this specifically and reports it as a deterministic
+ * { kind: 'no-artifact', reason } outcome — it must never surface as an uncaught
+ * exception that crashes the pipeline.
+ */
+export class MissingGitHubConfigError extends Error {
+  constructor(missingVariableNames: string[]) {
+    super(
+      `GitHub configuration is incomplete — missing environment variable(s): ${missingVariableNames.join(', ')}. ` +
+        'Set GITHUB_TOKEN, GITHUB_REPO_OWNER, and GITHUB_REPO_NAME to enable PR/Issue creation.',
+    );
+    this.name = 'MissingGitHubConfigError';
+  }
+}

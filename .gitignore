@@ -16,3 +16,8 @@ core/screenshots/
 # Windows short-name path component that breaks Vite/esbuild's module resolution when
 # combined with a junction-linked node_modules (confirmed empirically).
 core/.verify-worktrees/
+
+# GitHub engine's disposable git worktrees (Milestone 10) — used to create a PR's
+# branch/commits in isolation from the developer's active working tree; always torn
+# down after use, but ignored defensively.
+core/.pr-worktrees/
