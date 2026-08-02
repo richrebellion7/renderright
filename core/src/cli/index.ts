@@ -16,9 +16,14 @@ async function main(): Promise<void> {
   if (result.summary.failedIssueGroupIds.length > 0) {
     console.log(`Failed group IDs:   ${result.summary.failedIssueGroupIds.join(', ')}`);
   }
-  if (result.summary.prResult) {
-    console.log(`PR:                 ${result.summary.prResult.prUrl}`);
-    console.log(`Branch:             ${result.summary.prResult.branchName}`);
+  const outcome = result.summary.githubOutcome;
+  if (outcome.kind === 'pull-request') {
+    console.log(`PR:                 ${outcome.prUrl}`);
+    console.log(`Branch:             ${outcome.branchName}`);
+  } else if (outcome.kind === 'issue') {
+    console.log(`Issue:              ${outcome.issueUrl}`);
+  } else {
+    console.log(`GitHub artifact:    none (${outcome.reason})`);
   }
   console.log(`Log file:           ${result.logFilePath}`);
 
