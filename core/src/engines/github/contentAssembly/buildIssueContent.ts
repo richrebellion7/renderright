@@ -7,7 +7,7 @@ import { generateIssueTitle } from '../titleGeneration.js';
 import { failureSummarySection } from './failureSummarySection.js';
 import { limitationsSection } from './limitationsSection.js';
 
-export function buildIssueContent(summary: RunSummary): ReportContent {
+export function buildIssueContent(summary: Omit<RunSummary, 'githubOutcome'>): ReportContent {
   return {
     title: generateIssueTitle(summary.totalIssuesDetected),
     nodes: [...failureSummarySection(summary), ...limitationsSection()],

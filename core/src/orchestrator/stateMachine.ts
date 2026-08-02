@@ -7,6 +7,7 @@ import type {
   RunCapture,
   RunState,
   RunSummary,
+  VerifiedRepair,
 } from '../types/index.js';
 import { RunLogger } from './runLogger.js';
 import { captureBaseline } from '../engines/screenshot/index.js';
@@ -17,7 +18,7 @@ import { proposePatch } from '../engines/repair/index.js';
 import { NoConfidentRepairError } from '../engines/repair/types.js';
 import { reviewPatch } from '../engines/repair/reviewer.js';
 import { verifyPatch } from '../engines/verification/index.js';
-import { generatePr } from '../engines/github/index.js';
+import { generateGithubArtifact } from '../engines/github/index.js';
 
 /**
  * Test-only failure injection, threaded from a Vitest test down into the reviewer or
@@ -97,7 +98,7 @@ async function processIssueGroup(
   logger: RunLogger,
   incomingState: RunState,
   options: RunPipelineOptions,
-): Promise<{ finalState: RunState; outcome: GroupOutcome }> {
+): Promise<{ finalState: RunState; outcome: GroupOutcome; verifiedRepair?: VerifiedRepair }> {
   let currentState = incomingState;
   let retriesUsed = 0;
   let attemptContext: RepairAttemptContext | undefined;
@@ -191,7 +192,16 @@ async function processIssueGroup(
         groupId: group.id,
         verificationResult,
       });
-      return { finalState: currentState, outcome: 'VERIFIED' };
+      // Milestone 10: assembled from exactly the four objects already in scope at this
+      // transition — nothing re-derived, nothing reinterpreted. GitHub's real entrypoint
+      // is the sole consumer; every field here must be traceable in its rendered output.
+      const verifiedRepair: VerifiedRepair = {
+        group,
+        patch,
+        review: reviewResult,
+        verification: verificationResult,
+      };
+      return { finalState: currentState, outcome: 'VERIFIED', verifiedRepair };
     }
 
     if (retriesUsed < MAX_RETRIES_PER_GROUP) {
@@ -221,13 +231,18 @@ async function processIssueGroup(
   }
 }
 
+/**
+ * Builds every RunSummary field except githubOutcome — that field doesn't exist yet at
+ * this point (Milestone 10): the GitHub engine's real entrypoint needs this very summary
+ * as one of its own inputs, so the summary is necessarily assembled in two steps. See
+ * runPipeline's PR_GENERATION handling below for where githubOutcome is added.
+ */
 function buildSummary(
   totalIssuesDetected: number,
   plan: RepairPlan,
   groupOutcomes: Map<string, GroupOutcome>,
   unresolvedIssueIds: string[],
-  prResult: RunSummary['prResult'],
-): RunSummary {
+): Omit<RunSummary, 'githubOutcome'> {
   const outcomes = [...groupOutcomes.values()];
   const verifiedCount = outcomes.filter((o) => o === 'VERIFIED').length;
   const failedCount = outcomes.filter((o) => o === 'FAILED_ISSUE').length;
@@ -251,7 +266,6 @@ function buildSummary(
     unresolvedIssueIds,
     noStrategyGroupIds,
     environmentErrorGroupIds,
-    prResult,
   };
 }
 
@@ -338,6 +352,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
     });
 
     const groupOutcomes = new Map<string, GroupOutcome>();
+    const verifiedRepairs: VerifiedRepair[] = [];
 
     for (const groupId of plan.repairOrder) {
       const group = plan.groups.find((g) => g.id === groupId);
@@ -357,18 +372,24 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
       const result = await processIssueGroup(group, issueType, issues, captures, logger, currentState, options);
       currentState = result.finalState;
       groupOutcomes.set(group.id, result.outcome);
+      if (result.verifiedRepair) {
+        verifiedRepairs.push(result.verifiedRepair);
+      }
     }
 
     currentState = transition(logger, currentState, 'PR_GENERATION', 'ALL_GROUPS_PROCESSED', {
       groupOutcomes: Object.fromEntries(groupOutcomes),
     });
-    const prResult = await generatePr();
+    // githubOutcome doesn't exist until generateGithubArtifact returns, and that call
+    // itself needs this very summary as an input — assembled in two steps (Milestone 10).
+    const summaryWithoutGithubOutcome = buildSummary(issues.length, plan, groupOutcomes, unresolvedIssueIds);
+    const githubOutcome = await generateGithubArtifact(verifiedRepairs, summaryWithoutGithubOutcome);
 
-    currentState = transition(logger, currentState, 'COMPLETE', 'PR_GENERATION_COMPLETE', { prResult });
+    currentState = transition(logger, currentState, 'COMPLETE', 'PR_GENERATION_COMPLETE', { githubOutcome });
 
     return {
       finalState: currentState,
-      summary: buildSummary(issues.length, plan, groupOutcomes, unresolvedIssueIds, prResult),
+      summary: { ...summaryWithoutGithubOutcome, githubOutcome },
       logFilePath: logger.getLogFilePath(),
     };
   } catch (error) {
@@ -386,7 +407,10 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
         unresolvedIssueIds: [],
         noStrategyGroupIds: [],
         environmentErrorGroupIds: [],
-        prResult: null,
+        githubOutcome: {
+          kind: 'no-artifact',
+          reason: 'The run terminated with an unexpected error before GitHub artifact generation was reached.',
+        },
       },
       logFilePath: logger.getLogFilePath(),
     };

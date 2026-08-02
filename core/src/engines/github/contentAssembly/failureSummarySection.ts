@@ -10,7 +10,7 @@ interface FailureCategory {
   ids: readonly string[];
 }
 
-function categories(summary: RunSummary): FailureCategory[] {
+function categories(summary: Omit<RunSummary, 'githubOutcome'>): FailureCategory[] {
   return [
     { label: 'Groups that exhausted repair/review/verification retries', ids: summary.failedIssueGroupIds },
     { label: 'Issues that could not be located in source', ids: summary.unresolvedIssueIds },
@@ -25,7 +25,7 @@ function categories(summary: RunSummary): FailureCategory[] {
   ];
 }
 
-export function failureSummarySection(summary: RunSummary): ContentNode[] {
+export function failureSummarySection(summary: Omit<RunSummary, 'githubOutcome'>): ContentNode[] {
   const nonEmpty = categories(summary).filter((category) => category.ids.length > 0);
   if (nonEmpty.length === 0) {
     return [];

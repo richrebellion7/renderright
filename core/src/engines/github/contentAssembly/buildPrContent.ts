@@ -8,7 +8,10 @@ import { groupSection } from './groupSection.js';
 import { failureSummarySection } from './failureSummarySection.js';
 import { limitationsSection } from './limitationsSection.js';
 
-export function buildPrContent(repairs: readonly VerifiedRepair[], summary: RunSummary): ReportContent {
+export function buildPrContent(
+  repairs: readonly VerifiedRepair[],
+  summary: Omit<RunSummary, 'githubOutcome'>,
+): ReportContent {
   return {
     title: generatePrTitle(repairs),
     nodes: [
