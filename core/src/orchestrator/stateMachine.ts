@@ -9,8 +9,8 @@ import type {
   RunSummary,
   VerifiedRepair,
 } from '../types/index.js';
-import { RunLogger } from './runLogger.js';
-import { captureBaseline } from '../engines/screenshot/index.js';
+import { RunLogger, type TransitionSubscriber } from './runLogger.js';
+import { captureBaseline, type CaptureBaselineOptions } from '../engines/screenshot/index.js';
 import { detectIssues } from '../engines/detection/index.js';
 import { planRepairs } from '../engines/detection/planner.js';
 import { locateAll } from '../engines/codeIntelligence/index.js';
@@ -19,6 +19,7 @@ import { NoConfidentRepairError } from '../engines/repair/types.js';
 import { reviewPatch } from '../engines/repair/reviewer.js';
 import { verifyPatch } from '../engines/verification/index.js';
 import { generateGithubArtifact } from '../engines/github/index.js';
+import type { GithubConfigOverrides } from '../engines/github/octokit/githubClient.js';
 
 /**
  * Test-only failure injection, threaded from a Vitest test down into the reviewer or
@@ -42,6 +43,23 @@ export interface RunPipelineOptions {
   testOnlyFailure?:
     | { issueGroupId: string; stage: 'reviewer' | 'verification' | 'verification-environment' }
     | { stage: 'locating'; issueType: DetectedIssue['type'] };
+  /**
+   * v1 productization: when true, PR_GENERATION still runs (the run still reaches
+   * COMPLETE, every VerifiedRepair/summary field is fully populated) but
+   * generateGithubArtifact is never called — githubOutcome is instead a real, honest
+   * { kind: 'no-artifact', reason } stating generation was deferred. Lets the web layer
+   * show full analysis results first and trigger GitHub artifact creation later, on an
+   * explicit user action (Section 8/17), rather than automatically at the end of every
+   * run. The same kind of small, optional, additive option Milestone 6 introduced with
+   * testOnlyFailure — not a redesign of this function's control flow.
+   */
+  stopBeforeGitHub?: boolean;
+  /** v1 productization: notified with every transition as it happens, in addition to RunLogger's own file/stdout output — the web layer's live Engineering Timeline (Section 12). */
+  onTransition?: TransitionSubscriber;
+  /** v1 productization: per-run override of Screenshot's target base URL/route list (Section 3/11) — omitted, behavior is identical to every prior milestone (the fixed Playground URL and its full route list). */
+  captureOptions?: CaptureBaselineOptions;
+  /** v1 productization: per-run override of GitHub Engine's target owner/repo, derived from a selected local repository's own git remote (Section 8) — omitted, behavior is identical to every prior milestone (fixed environment variables). */
+  githubConfigOverrides?: GithubConfigOverrides;
 }
 
 /** What a single IssueGroup's journey through REPAIRING/REVIEWING/VERIFYING resolved to. */
@@ -52,6 +70,14 @@ export interface RunResult {
   finalState: RunState;
   summary: RunSummary;
   logFilePath: string;
+  /**
+   * v1 productization: every VerifiedRepair constructed this run, exposed so callers
+   * besides the orchestrator itself (the web layer) can render per-fix evidence
+   * (Mandatory Fix cards, "Explain this Fix") and, when stopBeforeGitHub was set,
+   * trigger GitHub artifact generation explicitly later using this same evidence.
+   * Always present (never undefined) — empty when no group was verified this run.
+   */
+  verifiedRepairs: VerifiedRepair[];
 }
 
 const MAX_RETRIES_PER_GROUP = 2;
@@ -289,11 +315,14 @@ function buildSummary(
  */
 export async function runPipeline(options: RunPipelineOptions = {}): Promise<RunResult> {
   const logger = new RunLogger();
+  if (options.onTransition) {
+    logger.subscribe(options.onTransition);
+  }
   let currentState: RunState = 'INITIALIZING';
 
   try {
     currentState = transition(logger, currentState, 'CAPTURING_BASELINE', 'RUN_START', {});
-    const captures = await captureBaseline();
+    const captures = await captureBaseline(options.captureOptions);
 
     currentState = transition(logger, currentState, 'DETECTING', 'CAPTURE_COMPLETE', {
       captureCount: captures.length,
@@ -386,7 +415,17 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
     // githubOutcome doesn't exist until generateGithubArtifact returns, and that call
     // itself needs this very summary as an input — assembled in two steps (Milestone 10).
     const summaryWithoutGithubOutcome = buildSummary(issues.length, plan, groupOutcomes, unresolvedIssueIds);
-    const githubOutcome = await generateGithubArtifact(verifiedRepairs, summaryWithoutGithubOutcome);
+    // v1 productization: stopBeforeGitHub defers the real call entirely — the run still
+    // reaches COMPLETE with every other field fully populated, but githubOutcome
+    // honestly reports deferral rather than fabricating or omitting an outcome. The web
+    // layer calls generateGithubArtifact itself later, using this same RunResult's
+    // verifiedRepairs, on an explicit user action (Section 8/17 of the v1 handoff).
+    const githubOutcome = options.stopBeforeGitHub
+      ? {
+          kind: 'no-artifact' as const,
+          reason: 'GitHub artifact generation was deferred (stopBeforeGitHub) — trigger it explicitly when ready.',
+        }
+      : await generateGithubArtifact(verifiedRepairs, summaryWithoutGithubOutcome, options.githubConfigOverrides);
 
     currentState = transition(logger, currentState, 'COMPLETE', 'PR_GENERATION_COMPLETE', { githubOutcome });
 
@@ -394,6 +433,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
       finalState: currentState,
       summary: { ...summaryWithoutGithubOutcome, githubOutcome },
       logFilePath: logger.getLogFilePath(),
+      verifiedRepairs,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -416,6 +456,7 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
         },
       },
       logFilePath: logger.getLogFilePath(),
+      verifiedRepairs: [],
     };
   }
 }

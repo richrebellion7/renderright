@@ -15,13 +15,23 @@ export interface TransitionLogEntry {
   payload: unknown;
 }
 
+/** A callback notified with every transition as it's logged, in addition to stdout/file output. */
+export type TransitionSubscriber = (entry: TransitionLogEntry) => void;
+
 /**
  * Emits one structured JSON line per state transition, to both stdout and a
  * timestamped file under core/logs/. Used by the orchestrator to record every
  * step of a run for later inspection.
+ *
+ * v1 productization: gains an optional live-subscriber mechanism, additive to its
+ * existing file/stdout logging — the web layer uses this to stream transitions to the
+ * browser (the Engineering Timeline, Section 12) as they happen. No existing caller's
+ * behavior changes: subscribers start empty, and logTransition's file/stdout output is
+ * unchanged regardless of whether anything is subscribed.
  */
 export class RunLogger {
   private readonly logFilePath: string;
+  private readonly subscribers = new Set<TransitionSubscriber>();
 
   constructor() {
     if (!existsSync(LOGS_DIR)) {
@@ -31,7 +41,13 @@ export class RunLogger {
     this.logFilePath = join(LOGS_DIR, `run-${timestamp}.log`);
   }
 
-  /** Records a single transition, writing the same JSON line to stdout and the run's log file. */
+  /** Registers a callback invoked with every subsequent transition. Returns an unsubscribe function. */
+  subscribe(subscriber: TransitionSubscriber): () => void {
+    this.subscribers.add(subscriber);
+    return () => this.subscribers.delete(subscriber);
+  }
+
+  /** Records a single transition, writing the same JSON line to stdout, the run's log file, and every live subscriber. */
   logTransition(fromState: RunState, toState: RunState, event: string, payload: unknown): void {
     const entry: TransitionLogEntry = {
       timestamp: new Date().toISOString(),
@@ -43,6 +59,9 @@ export class RunLogger {
     const line = JSON.stringify(entry);
     console.log(line);
     appendFileSync(this.logFilePath, line + '\n', 'utf8');
+    for (const subscriber of this.subscribers) {
+      subscriber(entry);
+    }
   }
 
   /** Absolute path to this run's log file, for callers that want to report it (e.g. the CLI). */

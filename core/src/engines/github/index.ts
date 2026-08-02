@@ -6,7 +6,7 @@
 // detected). No per-issue-type branching anywhere in this file or module.
 import type { GitHubOutcome, RunSummary, VerifiedRepair } from '../../types/index.js';
 import { MissingGitHubConfigError } from './types.js';
-import { createGithubClient, loadGithubConfig } from './octokit/githubClient.js';
+import { createGithubClient, loadGithubConfig, type GithubConfigOverrides } from './octokit/githubClient.js';
 import { createPullRequest } from './octokit/createPullRequest.js';
 import { createIssue } from './octokit/createIssue.js';
 import { buildPrContent } from './contentAssembly/buildPrContent.js';
@@ -30,10 +30,16 @@ import { renderToMarkdown } from './rendering/renderToMarkdown.js';
  * every detected issue failed at source-location resolution before a group ever formed.
  * Surfacing anything real that was found, however far it got, is the correct reading of
  * the settled decision's intent.
+ *
+ * v1 productization: configOverrides lets the web layer supply the owner/repo derived
+ * from a selected local repository's own git remote (Section 8) instead of the fixed
+ * environment variables — additive, defaults to reading purely from the environment
+ * exactly as before when omitted (the CLI's own usage is unaffected).
  */
 export async function generateGithubArtifact(
   verifiedRepairs: readonly VerifiedRepair[],
   runSummary: Omit<RunSummary, 'githubOutcome'>,
+  configOverrides: GithubConfigOverrides = {},
 ): Promise<GitHubOutcome> {
   if (runSummary.totalIssuesDetected === 0) {
     return { kind: 'no-artifact', reason: 'No issues were detected in this run — nothing to report.' };
@@ -41,7 +47,7 @@ export async function generateGithubArtifact(
 
   let config;
   try {
-    config = loadGithubConfig();
+    config = loadGithubConfig(process.env, configOverrides);
   } catch (error) {
     if (error instanceof MissingGitHubConfigError) {
       return { kind: 'no-artifact', reason: error.message };

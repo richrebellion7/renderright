@@ -19,6 +19,20 @@ export interface GithubConfig {
 }
 
 /**
+ * v1 productization: owner/repo (and optionally baseBranch) may be supplied explicitly —
+ * derived by the web layer from a selected local repository's own `git remote` (Section
+ * 8 of the v1 handoff) — taking precedence over the corresponding environment variable.
+ * The auth token always comes from the environment; nothing in this product ever reads
+ * or stores a credential from anywhere else. Additive: omitted entirely, behavior is
+ * identical to before this existed.
+ */
+export interface GithubConfigOverrides {
+  owner?: string;
+  repo?: string;
+  baseBranch?: string;
+}
+
+/**
  * Reads and validates GitHub configuration from the environment. Throws
  * MissingGitHubConfigError (never a plain Error) when a required variable is absent —
  * this is a routine runtime condition (Milestone 10), not an implementation failure, and
@@ -26,10 +40,10 @@ export interface GithubConfig {
  * Accepts an explicit env source (defaulting to process.env) so tests can exercise both
  * the complete and incomplete cases without mutating real process state.
  */
-export function loadGithubConfig(env: NodeJS.ProcessEnv = process.env): GithubConfig {
+export function loadGithubConfig(env: NodeJS.ProcessEnv = process.env, overrides: GithubConfigOverrides = {}): GithubConfig {
   const token = env.GITHUB_TOKEN;
-  const owner = env.GITHUB_REPO_OWNER;
-  const repo = env.GITHUB_REPO_NAME;
+  const owner = overrides.owner ?? env.GITHUB_REPO_OWNER;
+  const repo = overrides.repo ?? env.GITHUB_REPO_NAME;
 
   const missing: string[] = [];
   if (!token) missing.push('GITHUB_TOKEN');
@@ -44,7 +58,7 @@ export function loadGithubConfig(env: NodeJS.ProcessEnv = process.env): GithubCo
     token: token!,
     owner: owner!,
     repo: repo!,
-    baseBranch: env.GITHUB_BASE_BRANCH || 'main',
+    baseBranch: overrides.baseBranch ?? (env.GITHUB_BASE_BRANCH || 'main'),
   };
 }
 
