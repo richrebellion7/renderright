@@ -11,7 +11,9 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",
+    "@google/generative-ai": "^0.24.1",
     "@octokit/rest": "^22.0.1",
+    "openai": "^7.3.0",
     "playwright": "^1.49.1"
   },
   "devDependencies": {

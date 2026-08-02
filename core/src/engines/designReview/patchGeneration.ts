@@ -1,11 +1,11 @@
-// The second and last real AI call in the whole pipeline (v1 productization, Phase 4):
-// turning one subjective DesignRecommendation into an actual code change. Design
-// Review's five category calls only ever produce an *opinion*; this is the distinct
-// step where a model is asked to *write code* — scoped to exactly one already-reviewed
-// recommendation the user explicitly clicked "Implement" on, never invoked
-// automatically for every recommendation a run produces.
+// The second and last real AI call in the whole pipeline: turning one subjective
+// DesignRecommendation into an actual code change. Design Review's five category calls
+// only ever produce an *opinion*; this is the distinct step where a model is asked to
+// *write code* — scoped to exactly one already-reviewed recommendation the user
+// explicitly clicked "Implement" on, never invoked automatically for every
+// recommendation a run produces. Provider-agnostic since v2 (BYOK).
 import type { DesignRecommendation } from './types.js';
-import { createClaudeClient, loadClaudeConfig } from './claudeClient.js';
+import type { AiProvider } from './providers/types.js';
 
 function extractFencedContent(responseText: string): string | null {
   const match = /```(?:tsx?|jsx?)?\r?\n([\s\S]*?)```/.exec(responseText);
@@ -31,27 +31,22 @@ Respond with ONLY the complete, new file content in a single fenced \`\`\`tsx co
 }
 
 /**
- * Asks Claude to rewrite one file's content to address one DesignRecommendation.
- * Returns the model's proposed new file content, or null if the response didn't
- * contain a parseable code block (a real, honestly-reported failure — never a
- * fabricated fallback edit).
+ * Asks the configured provider to rewrite one file's content to address one
+ * DesignRecommendation. Returns the model's proposed new file content, or null if the
+ * response didn't contain a parseable code block (a real, honestly-reported failure —
+ * never a fabricated fallback edit).
  */
 export async function generatePatchContent(
   recommendation: DesignRecommendation,
   filePath: string,
   currentContent: string,
+  provider: AiProvider,
 ): Promise<string | null> {
-  const config = loadClaudeConfig();
-  const client = createClaudeClient(config);
-
-  const message = await client.messages.create({
-    model: config.model,
-    max_tokens: 4096,
-    messages: [{ role: 'user', content: buildPrompt(recommendation, filePath, currentContent) }],
+  const responseText = await provider.generateText({
+    prompt: buildPrompt(recommendation, filePath, currentContent),
+    images: [],
+    maxTokens: 4096,
   });
 
-  const textBlock = message.content.find((block) => block.type === 'text');
-  if (!textBlock || textBlock.type !== 'text') return null;
-
-  return extractFencedContent(textBlock.text);
+  return extractFencedContent(responseText);
 }

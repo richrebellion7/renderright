@@ -17,6 +17,7 @@
 // Implement in the first place.
 import type { CodeLocation, IssueGroup, ProposedPatch, ReviewResult, RunCapture, SourceReference } from '../../types/index.js';
 import type { DesignRecommendation } from './types.js';
+import type { AiProvider } from './providers/types.js';
 import { buildSourceIndex, findComponentRenderPaths } from '../codeIntelligence/sourceIndex/buildSourceIndex.js';
 import { readRepoFile } from '../repair/fileAccess.js';
 import { generateUnifiedDiff } from '../repair/diffGeneration.js';
@@ -107,6 +108,7 @@ function buildSyntheticGroup(
 export async function implementRecommendation(
   recommendation: DesignRecommendation,
   baselineCaptures: readonly RunCapture[],
+  provider: AiProvider,
 ): Promise<ImplementOutcome> {
   if (!recommendation.affectedComponent) {
     return {
@@ -125,18 +127,21 @@ export async function implementRecommendation(
 
   const targetFile = codeLocation.references[0].filePath;
   const originalContent = readRepoFile(targetFile);
-  const newContent = await generatePatchContent(recommendation, targetFile, originalContent);
+  const newContent = await generatePatchContent(recommendation, targetFile, originalContent, provider);
 
   if (newContent === null) {
     return {
       kind: 'patch-generation-failed',
-      detail: `Claude's response for "${recommendation.title}" did not contain a parseable code block.`,
+      detail: `The configured AI provider's response for "${recommendation.title}" did not contain a parseable code block.`,
     };
   }
 
   const diff = generateUnifiedDiff(targetFile, originalContent, newContent);
   if (diff === '') {
-    return { kind: 'no-op', detail: `Claude's proposed content for ${targetFile} is identical to the current file.` };
+    return {
+      kind: 'no-op',
+      detail: `The AI provider's proposed content for ${targetFile} is identical to the current file.`,
+    };
   }
 
   const patch: ProposedPatch = {

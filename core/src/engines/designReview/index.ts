@@ -1,9 +1,14 @@
-// Real Design Review Engine (v1 productization) — the first and only place in the
-// entire codebase where an LLM makes a judgment call about what's wrong or worth
-// changing. Everywhere else (Screenshot, Detection, Code Intelligence, Planning,
-// Repair's deterministic strategies, Reviewer, Verification, GitHub), that judgment
-// remains exactly as deterministic as it has been since Milestone 4. Scoped exactly
-// where subjective visual/UX polish lives, not bug detection.
+// Real Design Review Engine (v1 productization, provider-agnostic since v2) — the first
+// and only place in the entire codebase where an LLM makes a judgment call about what's
+// wrong or worth changing. Everywhere else (Screenshot, Detection, Code Intelligence,
+// Planning, Repair's deterministic strategies, Reviewer, Verification, GitHub), that
+// judgment remains exactly as deterministic as it has been since Milestone 4. Scoped
+// exactly where subjective visual/UX polish lives, not bug detection.
+//
+// v2: takes an AiProvider explicitly rather than loading Anthropic config internally —
+// which provider (and which of the user's own API keys) to use is a Settings/BYOK
+// concern the web layer resolves; this engine has no opinion on where the provider came
+// from, only that it satisfies the generic interface.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 import type { RunCapture, VerifiedRepair } from '../../types/index.js';
 import type { DesignRecommendation, DesignReviewCategory, DesignReviewSubscriber } from './types.js';
 import { DESIGN_REVIEW_CATEGORIES } from './types.js';
-import { createClaudeClient, loadClaudeConfig, MissingClaudeConfigError } from './claudeClient.js';
+import type { AiProvider } from './providers/types.js';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..');
 
@@ -91,31 +96,27 @@ function toRecommendations(category: DesignReviewCategory, raw: unknown[]): Desi
 }
 
 /**
- * Runs the Design Review Engine: five discrete, real Claude calls, one per category, in
- * a fixed order — never one call covering all categories at once, so the product's
+ * Runs the Design Review Engine: five discrete, real provider calls, one per category,
+ * in a fixed order — never one call covering all categories at once, so the product's
  * progress reporting is genuine, not fabricated. Emits a real event (via `onEvent`)
  * before and after each category, plus real streamed reasoning deltas as they arrive
  * from the model (Additional Product Requirement #9) — never a simulated delay or fake
  * percentage. Input is the run's baseline RunCapture[] (already captured — no new
- * capture needed) and its VerifiedRepair[] (so recommendations explicitly avoid
- * re-flagging anything already fixed deterministically).
+ * capture needed), its VerifiedRepair[] (so recommendations explicitly avoid re-flagging
+ * anything already fixed deterministically), and the caller-resolved AiProvider (v2:
+ * whichever of the user's own configured providers — Settings owns that resolution).
  */
 export async function runDesignReview(
   captures: readonly RunCapture[],
   verifiedRepairs: readonly VerifiedRepair[],
+  provider: AiProvider,
   onEvent?: DesignReviewSubscriber,
 ): Promise<DesignRecommendation[]> {
-  const config = loadClaudeConfig();
-  const client = createClaudeClient(config);
   const reviewCaptures = pickReviewCaptures(captures);
 
-  const imageBlocks = reviewCaptures.map((capture) => ({
-    type: 'image' as const,
-    source: {
-      type: 'base64' as const,
-      media_type: 'image/png' as const,
-      data: loadImageBase64(capture.screenshotPath),
-    },
+  const images = reviewCaptures.map((capture) => ({
+    mediaType: 'image/png' as const,
+    base64Data: loadImageBase64(capture.screenshotPath),
   }));
 
   const allRecommendations: DesignRecommendation[] = [];
@@ -124,26 +125,12 @@ export async function runDesignReview(
     onEvent?.({ category, status: 'started' });
 
     try {
-      let accumulatedText = '';
-      const stream = client.messages.stream({
-        model: config.model,
-        max_tokens: 1024,
-        messages: [
-          {
-            role: 'user',
-            content: [...imageBlocks, { type: 'text', text: buildPrompt(category, verifiedRepairs) }],
-          },
-        ],
-      });
+      const responseText = await provider.generateText(
+        { prompt: buildPrompt(category, verifiedRepairs), images, maxTokens: 1024 },
+        (delta) => onEvent?.({ category, status: 'started', reasoningDelta: delta }),
+      );
 
-      stream.on('text', (delta) => {
-        accumulatedText += delta;
-        onEvent?.({ category, status: 'started', reasoningDelta: delta });
-      });
-
-      await stream.finalMessage();
-
-      const recommendations = toRecommendations(category, extractJsonArray(accumulatedText));
+      const recommendations = toRecommendations(category, extractJsonArray(responseText));
       allRecommendations.push(...recommendations);
       onEvent?.({ category, status: 'completed', recommendationCount: recommendations.length });
     } catch (error) {
@@ -157,5 +144,3 @@ export async function runDesignReview(
 
   return allRecommendations;
 }
-
-export { MissingClaudeConfigError };

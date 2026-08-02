@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DesignRecommendation } from '../../../src/engines/designReview/types.js';
+import type { AiProvider } from '../../../src/engines/designReview/providers/types.js';
 import type { RunCapture } from '../../../src/types/index.js';
 
 const generatePatchContentMock = vi.fn();
@@ -43,18 +44,27 @@ const baselineCaptures: RunCapture[] = [
   { route: '/', viewport: 'mobile', screenshotPath: 'core/screenshots/home-mobile.png', elements: [] },
 ];
 
+/** implementRecommendation only ever forwards this to the (mocked) generatePatchContent
+ * call — its own identity/model never matter to implement.ts's control flow, so a
+ * minimal stand-in is enough. */
+const fakeProvider: AiProvider = {
+  id: 'gemini',
+  model: 'test-model',
+  generateText: vi.fn(),
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
 
 describe('implementRecommendation — locating the affected component (real AST source index)', () => {
   it('returns no-code-location when the recommendation names no affectedComponent', async () => {
-    const outcome = await implementRecommendation(makeRecommendation({ affectedComponent: undefined }), baselineCaptures);
+    const outcome = await implementRecommendation(makeRecommendation({ affectedComponent: undefined }), baselineCaptures, fakeProvider);
     expect(outcome.kind).toBe('no-code-location');
   });
 
   it('returns no-code-location when affectedComponent does not match any real component', async () => {
-    const outcome = await implementRecommendation(makeRecommendation({ affectedComponent: 'NoSuchComponent' }), baselineCaptures);
+    const outcome = await implementRecommendation(makeRecommendation({ affectedComponent: 'NoSuchComponent' }), baselineCaptures, fakeProvider);
     expect(outcome.kind).toBe('no-code-location');
   });
 });
@@ -63,7 +73,7 @@ describe('implementRecommendation — patch generation', () => {
   it('returns patch-generation-failed when Claude\'s response has no parseable code block', async () => {
     generatePatchContentMock.mockResolvedValue(null);
 
-    const outcome = await implementRecommendation(makeRecommendation(), baselineCaptures);
+    const outcome = await implementRecommendation(makeRecommendation(), baselineCaptures, fakeProvider);
 
     expect(outcome.kind).toBe('patch-generation-failed');
     expect(provisionEnvironmentMock).not.toHaveBeenCalled();
@@ -72,7 +82,7 @@ describe('implementRecommendation — patch generation', () => {
   it('returns no-op when the proposed content is identical to the current file', async () => {
     generatePatchContentMock.mockResolvedValue(productCardContent);
 
-    const outcome = await implementRecommendation(makeRecommendation(), baselineCaptures);
+    const outcome = await implementRecommendation(makeRecommendation(), baselineCaptures, fakeProvider);
 
     expect(outcome.kind).toBe('no-op');
     expect(provisionEnvironmentMock).not.toHaveBeenCalled();
@@ -93,7 +103,7 @@ describe('implementRecommendation — review + provisioning (happy path and envi
       retriesAttempted: 2,
     });
 
-    const outcome = await implementRecommendation(makeRecommendation(), baselineCaptures);
+    const outcome = await implementRecommendation(makeRecommendation(), baselineCaptures, fakeProvider);
 
     expect(outcome.kind).toBe('environment-error');
     if (outcome.kind !== 'environment-error') return;
@@ -116,7 +126,7 @@ describe('implementRecommendation — review + provisioning (happy path and envi
       { route: '/', viewport: 'mobile', screenshotPath: 'core/screenshots/home-mobile-port5999.png', elements: [] },
     ]);
 
-    const outcome = await implementRecommendation(makeRecommendation(), baselineCaptures);
+    const outcome = await implementRecommendation(makeRecommendation(), baselineCaptures, fakeProvider);
 
     expect(outcome.kind).toBe('implemented');
     if (outcome.kind !== 'implemented') return;
@@ -133,7 +143,7 @@ describe('implementRecommendation — review + provisioning (happy path and envi
     provisionEnvironmentMock.mockResolvedValue({ kind: 'ready', baseUrl: 'http://localhost:5999', cleanup });
     captureRoutesAndViewportsMock.mockRejectedValue(new Error('capture failed'));
 
-    await expect(implementRecommendation(makeRecommendation(), baselineCaptures)).rejects.toThrow('capture failed');
+    await expect(implementRecommendation(makeRecommendation(), baselineCaptures, fakeProvider)).rejects.toThrow('capture failed');
     expect(cleanup).toHaveBeenCalledOnce();
   });
 });

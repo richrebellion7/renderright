@@ -1,6 +1,12 @@
 # Workspace-hoisted dependencies
 node_modules
 
+# Real local secrets — see web/.env.example for what belongs here and why every one of
+# these is optional.
+.env
+.env.local
+.env*.local
+
 # Build output
 core/dist
 
@@ -30,3 +36,7 @@ web/tsconfig.tsbuildinfo
 # Per-run JSON persistence (v1 productization) — real user-generated run data, not
 # source; the directory itself is kept via .gitkeep.
 web/data/runs/*.json
+
+# BYOK AI provider settings — encrypted API key + the locally-generated encryption key
+# itself (v2 productization, Part 5). Never real content to commit, in any environment.
+web/data/settings/

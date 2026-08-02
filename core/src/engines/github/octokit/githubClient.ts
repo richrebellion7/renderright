@@ -22,26 +22,32 @@ export interface GithubConfig {
  * v1 productization: owner/repo (and optionally baseBranch) may be supplied explicitly —
  * derived by the web layer from a selected local repository's own `git remote` (Section
  * 8 of the v1 handoff) — taking precedence over the corresponding environment variable.
- * The auth token always comes from the environment; nothing in this product ever reads
- * or stores a credential from anywhere else. Additive: omitted entirely, behavior is
- * identical to before this existed.
+ *
+ * v2 productization (Part 3): `token` may also be supplied explicitly — the web layer's
+ * resolved GitHub OAuth session token, when the user has connected GitHub, taking
+ * precedence over GITHUB_TOKEN. Users never type a token themselves either way; this
+ * only changes *where* the web layer sources it from (a signed-in session vs. a
+ * self-hosted operator's env var), never how it reaches core/. Additive throughout:
+ * omitted entirely, behavior is identical to before any of this existed.
  */
 export interface GithubConfigOverrides {
+  token?: string;
   owner?: string;
   repo?: string;
   baseBranch?: string;
 }
 
 /**
- * Reads and validates GitHub configuration from the environment. Throws
- * MissingGitHubConfigError (never a plain Error) when a required variable is absent —
- * this is a routine runtime condition (Milestone 10), not an implementation failure, and
- * callers must catch it specifically rather than letting it propagate as a crash.
- * Accepts an explicit env source (defaulting to process.env) so tests can exercise both
- * the complete and incomplete cases without mutating real process state.
+ * Reads and validates GitHub configuration from the environment (or the given
+ * overrides). Throws MissingGitHubConfigError (never a plain Error) when a required
+ * value is absent — this is a routine runtime condition (Milestone 10), not an
+ * implementation failure, and callers must catch it specifically rather than letting it
+ * propagate as a crash. Accepts an explicit env source (defaulting to process.env) so
+ * tests can exercise both the complete and incomplete cases without mutating real
+ * process state.
  */
 export function loadGithubConfig(env: NodeJS.ProcessEnv = process.env, overrides: GithubConfigOverrides = {}): GithubConfig {
-  const token = env.GITHUB_TOKEN;
+  const token = overrides.token ?? env.GITHUB_TOKEN;
   const owner = overrides.owner ?? env.GITHUB_REPO_OWNER;
   const repo = overrides.repo ?? env.GITHUB_REPO_NAME;
 
