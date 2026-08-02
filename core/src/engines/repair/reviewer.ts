@@ -21,14 +21,6 @@ export interface ReviewerStubOptions {
   forceReject?: boolean;
 }
 
-const AI_REVIEW_NOT_IMPLEMENTED_FINDING: ReviewFinding = {
-  checkName: 'ai-review-not-implemented',
-  passed: false,
-  detail:
-    'This patch was produced by the AI-assisted repair path. AI-based review is not yet ' +
-    'implemented — this is a real, deliberate outcome for this milestone, not a placeholder.',
-};
-
 /** Derives the aggregate verdict and the legacy concerns/revisionInstruction fields from findings (D5). */
 function buildResult(findings: ReviewFinding[]): ReviewResult {
   const failedFindings = findings.filter((finding) => !finding.passed);
@@ -44,22 +36,19 @@ function buildResult(findings: ReviewFinding[]): ReviewResult {
 
 /**
  * Reviews a ProposedPatch for internal structural consistency against the claims made
- * by its originating IssueGroup. Branches on patch.strategy (D1): 'deterministic'
- * patches run the full generic check registry, the same checks regardless of issue
- * type (D2) — no per-issue-type branching exists here or anywhere in reviewerChecks/.
- * 'ai-generated' patches route to a distinct, clearly-labeled "not yet implemented"
- * outcome — a real, tested code path, mirroring Repair's own D8 seam exactly, since
- * nothing in the real pipeline produces an ai-generated patch to evaluate yet.
+ * by its originating IssueGroup. Runs the full generic check registry regardless of
+ * patch.strategy or issue type (D2) — no per-issue-type or per-strategy branching
+ * exists here or anywhere in reviewerChecks/. Originally 'ai-generated' patches routed
+ * to a distinct "not yet implemented" outcome (Milestone 7); v1 productization fills in
+ * that dormant seam — the Design Review Engine's "Implement" flow is the first real
+ * producer of an ai-generated patch, and it is held to exactly the same structural
+ * standard as a deterministic one, not a lesser or separate one.
  */
 export async function reviewPatch(
   patch: ProposedPatch,
   group: IssueGroup,
   options: ReviewerStubOptions = {},
 ): Promise<ReviewResult> {
-  if (patch.strategy === 'ai-generated') {
-    return buildResult([AI_REVIEW_NOT_IMPLEMENTED_FINDING]);
-  }
-
   const findings = checkRegistry.map((check) => check.run(group, patch));
 
   if (options.forceReject) {

@@ -106,20 +106,26 @@ export async function captureRouteViewport(
 
 /**
  * Captures a full-page PNG screenshot plus scoped DOM geometry for every route x
- * viewport combination (2 routes x 2 viewports = 4 captures) against the already-running
- * Playground dev server. Launches one headless Chromium instance, reused across captures
- * via a fresh browser context per capture, and closes everything cleanly before returning.
+ * viewport combination against an already-running dev server at any base URL, given any
+ * route list. Launches one headless Chromium instance, reused across captures via a
+ * fresh browser context per capture, and closes everything cleanly before returning.
+ *
+ * v1 productization: generalizes captureAllRoutesAndViewports (below, kept as a thin
+ * wrapper with its exact prior behavior unchanged) so the web layer can point Screenshot
+ * at a user-selected repository's dev server/deployed URL and route list instead of the
+ * fixed Playground constants — the same capture mechanics, no change to how a single
+ * point is captured.
  */
-export async function captureAllRoutesAndViewports(): Promise<RunCapture[]> {
-  await assertReachable(PLAYGROUND_BASE_URL);
+export async function captureRoutesAndViewports(baseUrl: string, routes: readonly string[]): Promise<RunCapture[]> {
+  await assertReachable(baseUrl);
 
   const captures: RunCapture[] = [];
   const browser = await chromium.launch({ headless: true });
 
   try {
-    for (const route of ROUTES) {
+    for (const route of routes) {
       for (const viewportName of Object.keys(VIEWPORTS) as (keyof typeof VIEWPORTS)[]) {
-        captures.push(await captureRouteViewport(PLAYGROUND_BASE_URL, route, viewportName, browser));
+        captures.push(await captureRouteViewport(baseUrl, route, viewportName, browser));
       }
     }
   } finally {
@@ -127,4 +133,13 @@ export async function captureAllRoutesAndViewports(): Promise<RunCapture[]> {
   }
 
   return captures;
+}
+
+/**
+ * Captures every route x viewport combination (2 routes x 2 viewports = 4 captures)
+ * against the already-running Playground dev server specifically — unchanged behavior,
+ * now a thin wrapper over the generalized captureRoutesAndViewports above.
+ */
+export async function captureAllRoutesAndViewports(): Promise<RunCapture[]> {
+  return captureRoutesAndViewports(PLAYGROUND_BASE_URL, ROUTES);
 }

@@ -36,16 +36,23 @@ describe('reviewPatch — deterministic path aggregation (D2/D5)', () => {
   });
 });
 
-describe('reviewPatch — AI-seam routing (D1)', () => {
-  it('returns a distinct, clearly-labeled not-implemented outcome for an ai-generated patch', async () => {
+describe('reviewPatch — ai-generated patches run the same generic checks (v1 productization)', () => {
+  it('runs all 3 registered checks (no distinct AI-only path) and approves a structurally valid ai-generated patch', async () => {
     const result = await reviewPatch(makePatch({ strategy: 'ai-generated' }), makeValidGroup());
 
+    expect(result.approved).toBe(true);
+    expect(result.findings).toHaveLength(3);
+    expect(result.findings.every((f) => f.passed)).toBe(true);
+  });
+
+  it('still rejects a structurally invalid ai-generated patch via the same checks a deterministic one would fail', async () => {
+    const badPatch = makePatch({ strategy: 'ai-generated', targetFile: 'playground/src/components/Wrong.tsx' });
+
+    const result = await reviewPatch(badPatch, makeValidGroup());
+
     expect(result.approved).toBe(false);
-    expect(result.findings).toHaveLength(1);
-    expect(result.findings[0].checkName).toBe('ai-review-not-implemented');
-    expect(result.findings[0].passed).toBe(false);
-    expect(result.concerns).toHaveLength(1);
-    expect(result.revisionInstruction).toBeDefined();
+    const failed = result.findings.filter((f) => !f.passed);
+    expect(failed.length).toBeGreaterThan(0);
   });
 });
 
