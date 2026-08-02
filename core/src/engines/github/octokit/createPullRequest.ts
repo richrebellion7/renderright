@@ -113,6 +113,21 @@ function commitEachRepair(worktreeDir: string, repairs: readonly VerifiedRepair[
   return commitShas;
 }
 
+function defaultPushBranch(worktreeDir: string, branchName: string): void {
+  execFileSync('git', ['push', 'origin', branchName], { cwd: worktreeDir, stdio: 'pipe' });
+}
+
+/**
+ * Injectable seam for the one genuinely network-touching step in this module.
+ * Production always uses the default (a real `git push`); tests inject a stub so
+ * branch creation, patch application, and commit can be exercised for real against this
+ * actual repository without ever reaching the network — per this milestone's testing
+ * posture (no real network call anywhere in the required suite).
+ */
+export interface CreatePullRequestDependencies {
+  pushBranch?: (worktreeDir: string, branchName: string) => void;
+}
+
 /**
  * Creates a branch in an isolated worktree, commits every VerifiedRepair's patch to it
  * (one commit each), pushes the branch, and opens a PR via Octokit with the given
@@ -124,14 +139,16 @@ export async function createPullRequest(
   title: string,
   body: string,
   repairs: readonly VerifiedRepair[],
+  deps: CreatePullRequestDependencies = {},
 ): Promise<PrResult> {
+  const pushBranch = deps.pushBranch ?? defaultPushBranch;
   const branchName = `renderright/fix-${Date.now()}`;
   const worktreeDir = createIsolatedWorktree(branchName);
 
   try {
     const commitShas = commitEachRepair(worktreeDir, repairs);
 
-    execFileSync('git', ['push', 'origin', branchName], { cwd: worktreeDir, stdio: 'pipe' });
+    pushBranch(worktreeDir, branchName);
 
     const { data } = await octokit.rest.pulls.create({
       owner: config.owner,

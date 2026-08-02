@@ -90,7 +90,10 @@ function transition(
  * never constructs a RepairAttemptContext and never touches the RETRY loop below; see
  * RunSummary.environmentErrorGroupIds vs failedIssueGroupIds.
  */
-async function processIssueGroup(
+// Exported solely for direct testing of VerifiedRepair construction (Milestone 10) —
+// runPipeline is still the only real caller; this is a testability seam, not a change
+// in who's responsible for driving a group through REPAIRING/REVIEWING/VERIFYING.
+export async function processIssueGroup(
   group: IssueGroup,
   issueType: DetectedIssue['type'] | undefined,
   baselineIssues: DetectedIssue[],

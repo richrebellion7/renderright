@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { runPipeline } from '../../src/orchestrator/stateMachine.js';
+import { processIssueGroup, runPipeline } from '../../src/orchestrator/stateMachine.js';
+import { RunLogger } from '../../src/orchestrator/runLogger.js';
 import { captureBaseline } from '../../src/engines/screenshot/index.js';
 import { detectIssues } from '../../src/engines/detection/index.js';
 import { locateAll } from '../../src/engines/codeIntelligence/index.js';
@@ -96,8 +97,12 @@ describe('runPipeline happy path', () => {
     expect(result.summary.failedIssueGroupIds).toEqual([]);
     expect(result.summary.unresolvedIssueIds).toEqual([]);
     expect(result.summary.noStrategyGroupIds).toEqual([]);
-    expect(result.summary.prResult).not.toBeNull();
-    expect(result.summary.prResult?.prUrl).toMatch(/^https:\/\//);
+    // GitHubOutcome is always populated, never null — which of the 3 kinds it actually
+    // is depends on real GitHub configuration being present in this environment, which
+    // is not this test's concern (see github.integration.test.ts for that, with Octokit
+    // mocked and the outcome kind asserted dynamically against this same run's own
+    // verifiedCount/totalIssuesDetected).
+    expect(['pull-request', 'issue', 'no-artifact']).toContain(result.summary.githubOutcome.kind);
 
     const transitions = readTransitions(result.logFilePath);
     const stateSequence = transitions.map((t) => t.toState);
@@ -146,6 +151,47 @@ describe('runPipeline happy path', () => {
     expect(locatingIndex).toBeLessThan(planningIndex);
     expect(planningIndex).toBeLessThan(firstRepairingIndex);
   });
+});
+
+describe('VerifiedRepair construction at VERIFYING -> VERIFIED (Milestone 10)', () => {
+  it('constructs a VerifiedRepair whose four fields are exactly what was actually in scope at the transition', async () => {
+    const { issues, plan } = await computeRealPlan();
+    const captures = await captureBaseline();
+    const group = plan.groups[0];
+    const issuesById = new Map(issues.map((issue) => [issue.id, issue]));
+    const issueType = issuesById.get(group.issueIds[0])?.type;
+
+    const logger = new RunLogger();
+    const result = await processIssueGroup(group, issueType, issues, captures, logger, 'REPAIRING', {});
+
+    expect(result.outcome).toBe('VERIFIED');
+    expect(result.verifiedRepair).toBeDefined();
+    const repair = result.verifiedRepair!;
+
+    // The group is exactly the same object passed in — referential identity, proving
+    // it's the real IssueGroup that was in scope, not a copy or a re-derivation.
+    expect(repair.group).toBe(group);
+
+    // patch/verification are cross-checked against RunLogger's own independently-logged
+    // transition payloads — an external record of what was actually in scope, not a
+    // second read of the same in-memory objects the construction itself used.
+    const transitions = readTransitions(logger.getLogFilePath());
+    const proposalsForGroup = transitions.filter(
+      (t) => t.event === 'PATCH_PROPOSED' && t.payload.groupId === group.id,
+    );
+    const lastProposal = proposalsForGroup[proposalsForGroup.length - 1];
+    expect(repair.patch).toEqual(lastProposal.payload.patch);
+
+    const verifiedTransition = transitions.find(
+      (t) => t.event === 'VERIFICATION_PASSED' && t.payload.groupId === group.id,
+    );
+    expect(verifiedTransition).toBeDefined();
+    expect(repair.verification).toEqual(verifiedTransition!.payload.verificationResult);
+
+    // The review that gated entry into VERIFYING must have approved — verification
+    // never runs otherwise.
+    expect(repair.review.approved).toBe(true);
+  }, 60_000);
 });
 
 describe('runPipeline forced failure path (Milestone 7: retry-avoidance, D9)', () => {
