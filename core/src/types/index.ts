@@ -313,15 +313,47 @@ export interface VerificationResult {
 }
 
 /**
- * The fixture PR result returned by the PR_GENERATION stub. Produced by the GitHub
- * engine; consumed by the orchestrator to populate RunSummary.prResult. Carries no
- * real GitHub API footprint in this milestone.
+ * One repaired IssueGroup's complete evidence trail, assembled by the orchestrator at
+ * the moment its verification passes (Milestone 10) — never constructed by any engine.
+ * The four fields are exactly the objects already in scope at the VERIFYING -> VERIFIED
+ * transition; nothing here is re-derived or reinterpreted. This is the GitHub engine's
+ * sole unit of evidence for the PR case: every field of every VerifiedRepair must be
+ * traceable somewhere in the rendered output.
+ */
+export interface VerifiedRepair {
+  readonly group: IssueGroup;
+  readonly patch: ProposedPatch;
+  readonly review: ReviewResult;
+  readonly verification: VerificationResult;
+}
+
+/**
+ * A real Pull Request's identity, returned once GitHub's real engine (Milestone 10) has
+ * pushed a branch and opened a PR via the REST API.
  */
 export interface PrResult {
   prUrl: string;
   branchName: string;
   commitShas: string[];
 }
+
+/** A real GitHub Issue's identity, returned once GitHub's real engine has opened one via the REST API. */
+export interface IssueResult {
+  issueUrl: string;
+  issueNumber: number;
+}
+
+/**
+ * The GitHub engine's single outcome for a run (Milestone 10) — always exactly one of
+ * these three, never null. Produced by the GitHub engine at PR_GENERATION; consumed by
+ * the orchestrator to populate RunSummary.githubOutcome and by the CLI for reporting.
+ * 'no-artifact' is itself a representable outcome (with a reason), not the absence of
+ * one — "nothing to report" is real information about the run, not missing information.
+ */
+export type GitHubOutcome =
+  | ({ kind: 'pull-request' } & PrResult)
+  | ({ kind: 'issue' } & IssueResult)
+  | { kind: 'no-artifact'; reason: string };
 
 /**
  * Every state the orchestrator's state machine can occupy. Consumed by the
@@ -372,7 +404,12 @@ export interface RunSummary {
    * failure never reaches Repair's retry mechanism and never constructs a
    * RepairAttemptContext. */
   environmentErrorGroupIds: string[];
-  prResult: PrResult | null;
+  /** The GitHub engine's outcome for this run (Milestone 10) — always exactly one
+   * GitHubOutcome, never null. Replaces the earlier prResult: PrResult | null: "nothing
+   * to report" is itself a representable outcome ({ kind: 'no-artifact', reason }), not
+   * an absence of one, consistent with this project's evidence-first discipline applied
+   * to its own run metadata. */
+  githubOutcome: GitHubOutcome;
 }
 
 /**
