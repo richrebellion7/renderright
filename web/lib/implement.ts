@@ -8,6 +8,7 @@ import { generateGithubArtifact } from '@renderright/core/dist/engines/github/in
 import type { VerifiedRepair } from '@renderright/core/dist/types/index.js';
 import { extractBaselineCaptures } from './extractCaptures';
 import { getRepositoryGithubRemote } from './gitRemote';
+import { resolveAiProvider } from './aiSettings';
 import { loadRun, saveRun } from './runStore';
 import type { ImplementRecord, RunRecord } from './types';
 
@@ -33,9 +34,20 @@ export async function runImplement(runId: string, recommendationId: string): Pro
 
   const baselineCaptures = extractBaselineCaptures(record.transitions);
 
+  const provider = resolveAiProvider();
+  if (!provider) {
+    const entry: ImplementRecord = {
+      status: 'error',
+      errorMessage: 'No AI provider has been configured. Connect one from Settings to use Implement.',
+    };
+    const updated: RunRecord = { ...record, implementResults: { ...record.implementResults, [recommendationId]: entry } };
+    saveRun(updated);
+    return updated;
+  }
+
   let entry: ImplementRecord;
   try {
-    const outcome = await implementRecommendation(recommendation, baselineCaptures);
+    const outcome = await implementRecommendation(recommendation, baselineCaptures, provider);
     entry = { status: 'done', outcome };
   } catch (error) {
     entry = { status: 'error', errorMessage: error instanceof Error ? error.message : String(error) };
@@ -60,7 +72,11 @@ export async function runImplement(runId: string, recommendationId: string): Pro
  * gated entirely behind an explicit human "Confirm & Create PR" click after reviewing
  * the real before/after evidence, never opened automatically.
  */
-export async function confirmImplementPr(runId: string, recommendationId: string): Promise<RunRecord> {
+export async function confirmImplementPr(
+  runId: string,
+  recommendationId: string,
+  githubAccessToken?: string,
+): Promise<RunRecord> {
   const record = loadRun(runId);
   if (!record) throw new Error(`No run found for id "${runId}".`);
   if (!record.summary) throw new Error(`Run ${runId} has no completed analysis summary to attach a PR to.`);
@@ -85,8 +101,15 @@ export async function confirmImplementPr(runId: string, recommendationId: string
     },
   };
 
-  const githubRemote = getRepositoryGithubRemote(record.repositoryPath);
-  const configOverrides = githubRemote ? { owner: githubRemote.owner, repo: githubRemote.repo } : {};
+  const configOverrides =
+    record.source === 'github'
+      ? { token: githubAccessToken, owner: record.githubOwner, repo: record.githubRepoName }
+      : (() => {
+          const githubRemote = record.repositoryPath ? getRepositoryGithubRemote(record.repositoryPath) : undefined;
+          return githubRemote
+            ? { token: githubAccessToken, owner: githubRemote.owner, repo: githubRemote.repo }
+            : { token: githubAccessToken };
+        })();
 
   const { githubOutcome: _placeholder, ...summaryWithoutGithubOutcome } = record.summary;
   const prOutcome = await generateGithubArtifact([verifiedRepair], summaryWithoutGithubOutcome, configOverrides);

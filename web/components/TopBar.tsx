@@ -15,6 +15,9 @@ export function TopBar() {
           <Link href="/runs" className="hover:text-foreground">
             Previous Runs
           </Link>
+          <Link href="/settings" className="hover:text-foreground">
+            Settings
+          </Link>
         </nav>
       </div>
     </header>
