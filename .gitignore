@@ -21,3 +21,11 @@ core/.verify-worktrees/
 # branch/commits in isolation from the developer's active working tree; always torn
 # down after use, but ignored defensively.
 core/.pr-worktrees/
+
+# Next.js build output (v1 productization)
+web/.next/
+web/next-env.d.ts
+
+# Per-run JSON persistence (v1 productization) — real user-generated run data, not
+# source; the directory itself is kept via .gitkeep.
+web/data/runs/*.json

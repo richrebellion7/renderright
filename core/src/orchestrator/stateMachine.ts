@@ -324,13 +324,20 @@ export async function runPipeline(options: RunPipelineOptions = {}): Promise<Run
     currentState = transition(logger, currentState, 'CAPTURING_BASELINE', 'RUN_START', {});
     const captures = await captureBaseline(options.captureOptions);
 
+    // v1 productization: the full captures/issues arrays are logged here (not just their
+    // counts) so the web layer's Live Preview panel can render real screenshots and real
+    // detector bounding boxes — the same "log the real evidence object, not a summary of
+    // it" pattern this function already applies everywhere else (e.g. PATCH_PROPOSED
+    // logs the full patch, VERIFICATION_PASSED the full verificationResult).
     currentState = transition(logger, currentState, 'DETECTING', 'CAPTURE_COMPLETE', {
       captureCount: captures.length,
+      captures,
     });
     const issues = await detectIssues(captures);
 
     currentState = transition(logger, currentState, 'LOCATING', 'DETECTION_COMPLETE', {
       issueCount: issues.length,
+      issues,
     });
     const issuesById = new Map(issues.map((issue) => [issue.id, issue]));
     const rawLocationResults = await locateAll(issues, captures);
