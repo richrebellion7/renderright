@@ -1,111 +1,151 @@
 # RenderRight — Deployment Guide
 
-## Two legitimate production shapes, not one
+## The architecture decision, and why
 
-RenderRight is two things wearing one UI: a **control plane** (repository picker, Settings,
-GitHub sign-in, Previous Runs, the Results dashboard) and an **analysis engine** (real
-headless-Chromium captures, real `git worktree` + `npm install` + dev-server provisioning
-per repair, minutes-long executions). Those two halves have opposite deployment needs —
-the control plane wants to be stateless and globally distributed; the engine wants a
-persistent filesystem, no execution-time ceiling, and process-level memory that survives
-between an SSE subscriber's two separate requests. Vercel's serverless Functions are
-built for the first shape and are structurally the wrong tool for the second, regardless
-of configuration. This isn't a bug to fix — it's what serverless functions are.
+RenderRight's analysis engine does real, heavy, stateful work: headless-Chromium
+captures, real `git worktree` + `npm install` + dev-server provisioning per repair,
+multi-minute pipeline runs, and live SSE streams backed by in-process memory (so a
+subscriber's request and the run's own request need to reach the *same* running
+process). That rules out serverless functions (Vercel, Netlify Functions, AWS Lambda)
+categorically — they're stateless, time-limited, and route concurrent requests across
+many separate instances with no shared memory. No amount of configuration changes what
+a serverless function fundamentally is.
 
-## Recommended: self-hosted (today, works exactly as built)
+What this architecture actually needs is exactly what it's had the whole time: **one
+persistent, always-on process**, with a real filesystem and no execution-time ceiling.
+That's not a compromise — it's the correct, direct match for the workload. So the
+production architecture is: **a single Docker container, deployed to a host that runs
+persistent containers/VMs (not serverless functions), with a small persistent volume for
+run history and captured screenshots.**
 
-Run `web/` and `core/` together on any host with a persistent filesystem and no
-per-request execution-time ceiling: your own machine, a VM, a Docker container, or a
-always-on host like Fly.io/Railway/Render. This is the only deployment shape where
-**every** feature in this handoff — Local Mode's folder browser, real repairs, live SSE
-streaming, the Implement flow — works with zero compromises, because it's exactly the
-architecture the whole pipeline was already built and tested against.
+## Chosen hosts: Fly.io (primary) or Railway (equally good alternative)
+
+Both run genuine persistent containers with no execution-time limit, both build
+directly from this repo's `Dockerfile`, both support persistent volumes, and both have a
+usable free/trial tier for a demo deployment. Fly.io is configured here (`fly.toml`) as
+the primary target because its volume model maps cleanly onto this app's two real data
+directories; `railway.json` is included as a ready equivalent if you'd rather use
+Railway (which manages volumes through its dashboard/CLI instead of a static file).
+
+A plain VPS (a DigitalOcean Droplet, Hetzner box, etc.) would also work — same
+Dockerfile — but needs you to hand-configure TLS/reverse-proxying/process supervision
+that Fly.io and Railway already provide, so it's not the default recommendation.
+
+### Deploying to Fly.io
+
+```bash
+# 1. Install the CLI and sign in (opens a browser, uses your existing GitHub/email login)
+curl -L https://fly.io/install.sh | sh
+fly auth login
+
+# 2. Create the two persistent volumes this app needs (run history/settings, screenshots)
+fly volumes create renderright_web_data --size 1 --region iad
+fly volumes create renderright_screenshots --size 1 --region iad
+
+# 3. Set secrets (all optional — see the table below; add only what you want configured
+#    at the infrastructure level rather than through the app's own Settings/OAuth UI)
+fly secrets set AUTH_SECRET="$(openssl rand -base64 33)"
+# fly secrets set AUTH_GITHUB_ID=... AUTH_GITHUB_SECRET=...   (after Part: GitHub OAuth setup, below)
+
+# 4. Deploy — builds the Dockerfile on Fly's remote builder, no local Docker needed
+fly deploy
+```
+
+`fly.toml` already declares the app name, region, volumes, and a 2GB/2-shared-CPU
+machine size (Playwright + concurrent `npm install`s during verification are the
+memory-hungry part of this workload; resize with `fly scale vm` if a real run needs more).
+
+### Deploying to Railway
+
+```bash
+npm install -g @railway/cli
+railway login
+railway init
+railway up               # builds railway.json's Dockerfile config, deploys
+railway variables set AUTH_SECRET="$(openssl rand -base64 33)"
+```
+Add a persistent volume from Railway's dashboard (Service → Settings → Volumes),
+mounted at `/app/web/data` (and optionally a second at `/app/core/screenshots`).
+
+## What each data directory is for, and why it must persist
+
+| Path | Contents | Consequence if not persisted |
+|---|---|---|
+| `web/data/runs/*.json` | Every analysis run's full evidence trail | Previous Runs page goes empty on every redeploy/restart |
+| `web/data/settings/` | Encrypted BYOK AI provider key + its encryption key | Users have to reconnect their AI provider after every redeploy |
+| `core/screenshots/` | Every real captured/verified screenshot | Before/after images in old run records go missing |
+
+None of this needs a database — it's the same "one JSON file per run" design this
+project has used from the start, just living on a real persistent volume instead of a
+developer's own laptop disk.
+
+## Environment variables
+
+See `web/.env.example` for the full, commented list — every variable is optional; the
+app degrades honestly (never fabricates a result) when one is missing.
+
+| Concern | Variable(s) | Required? |
+|---|---|---|
+| Session signing | `AUTH_SECRET` | Yes, in practice — Auth.js needs this to sign session cookies even before GitHub is connected |
+| Local repo picker start path | `REPO_ROOTS` | No — defaults to a sensible path |
+| GitHub OAuth | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | No — GitHub Mode shows an honest "not configured" message until set |
+| AI provider (infra-level fallback) | one of `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `OPENROUTER_API_KEY` | No — configurable per-instance from the Settings page instead |
+| Settings encryption | `SETTINGS_ENCRYPTION_KEY` | No — a local key is generated once and persisted to the volume if unset |
+| GitHub PR/Issue (infra-level fallback) | `GITHUB_TOKEN`, `GITHUB_REPO_OWNER`, `GITHUB_REPO_NAME`, `GITHUB_BASE_BRANCH` | No — connect GitHub via OAuth instead |
+
+## GitHub OAuth App setup (do this once you have a real deployed URL)
+
+1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App.
+2. Homepage URL: your deployed URL (e.g. `https://renderright.fly.dev`).
+3. Authorization callback URL: `https://<your-deployed-url>/api/auth/callback/github` —
+   must match exactly, including scheme.
+4. Copy the Client ID and generate a Client Secret.
+5. `fly secrets set AUTH_GITHUB_ID=... AUTH_GITHUB_SECRET=...` (or the Railway
+   equivalent), then redeploy/restart so the new secrets take effect.
+
+## Local development (unchanged)
 
 ```bash
 git clone <this repo>
 cd renderright
 npm install
 cp web/.env.example web/.env.local   # fill in what you want; everything is optional
-npm run build --workspace=core
-npm run build --workspace=web
-npm run start --workspace=web        # or: npm run dev --workspace=web
+npm run dev --workspace=web           # builds core, then runs the dev server
 ```
 
-A minimal `Dockerfile` for this shape needs: Node 20+, Playwright's system dependencies
-(`npx playwright install --with-deps chromium`), and a writable volume for `core/screenshots/`,
-`core/.verify-worktrees/`, `core/.pr-worktrees/`, and `web/data/`.
+## Appendix: why not Vercel
 
-## What genuinely cannot move to Vercel, and why
+Vercel was the first platform considered and explicitly ruled out — not from unfamiliarity,
+but because its serverless Functions are structurally the wrong tool for this workload:
 
-1. **The analysis pipeline itself** (`/api/analyze`, its SSE stream, Design Review's
-   five calls and its stream, the Implement flow). Each real repair provisions a fresh
-   git worktree, runs a real `npm install`, starts a real dev server, and drives
-   Playwright against it — commonly 30–90+ seconds *per repair*, several minutes for a
-   full run. Vercel Functions cap execution duration (10s/60s by default; up to 800s only
-   on Pro/Enterprise plans with Fluid Compute explicitly enabled) — even the generous
-   ceiling is not a guarantee for a larger repository with more detected issues. `vercel.json`
-   in this repo sets `maxDuration: 800` for every API route so it's configured correctly
-   *if* your plan supports it — that config cannot manufacture time a serverless platform
-   doesn't offer.
-2. **Local Development Mode's folder browser** (`/api/filesystem/browse`). This is not
-   a timing problem — it's a security boundary. On a shared, multi-tenant Vercel
-   deployment, "browse the server's filesystem" would let any visitor enumerate whatever
-   happens to be on that Vercel Function's container. Local Mode is only safe and only
-   meaningful when the person browsing *is* the person who owns the machine being
-   browsed — i.e., self-hosted, single-user, by design. This constraint is permanent,
-   not a Vercel-readiness gap to close later.
-3. **The live SSE registries** (`runRegistry.ts`, `designReviewRegistry.ts`). They hold
-   in-process memory (`globalThis`-anchored, deliberately, to survive Next.js dev mode's
-   per-route module duplication). Vercel routes concurrent requests across many function
-   instances with no shared memory — the request that starts a run and the request that
-   subscribes to its stream can land on different instances and never see each other.
-4. **Local JSON persistence** (`web/data/runs/*.json`, `web/data/settings/*`). Vercel's
-   filesystem is ephemeral per-invocation and never shared across instances — anything
-   written this way is gone (or invisible to the next request) the moment that container
-   recycles.
+1. **Execution time.** A real repair (fresh git worktree, `npm install`, dev server,
+   Playwright) commonly takes 30–90+ seconds each; a full run is several minutes.
+   Vercel Functions cap duration (10s/60s by default, up to 800s only on Pro/Enterprise
+   with Fluid Compute explicitly enabled) — not a guarantee for a larger repository.
+2. **Local Mode's folder browser is a security boundary, not a timing problem.** On any
+   shared, multi-tenant deployment, "browse the server's filesystem" would let a visitor
+   enumerate whatever's on that container. It's only safe when the person browsing is
+   the person who owns the machine — which is exactly why this deployment's Local Mode
+   browses its *own* bundled checkout (see below), never a real user's machine.
+3. **In-process SSE registries** (`runRegistry.ts`, `designReviewRegistry.ts`) need the
+   request that starts a run and the request that streams it to land on the same
+   process. Vercel spreads concurrent requests across many stateless instances with no
+   shared memory.
+4. **Local JSON persistence** doesn't survive Vercel's ephemeral, per-invocation
+   filesystem.
 
-## If you want a Vercel-hosted control plane anyway
+A Vercel-hosted "control plane" (Settings, GitHub OAuth, run history viewing) split from
+a separately-hosted worker for the actual pipeline is a legitimate follow-on architecture,
+but it's a real project (managed DB, real pub/sub, a job queue) — not something to bolt
+on speculatively without needing it. `vercel.json` remains in this repo, configured
+correctly for what Vercel *does* support, in case that split is ever pursued.
 
-This is a real, well-scoped follow-on project, not a checkbox — don't start it without
-budgeting for it:
+## A note on Local Mode's folder browser in the public deployment
 
-1. **Replace local JSON persistence** (`web/lib/runStore.ts`, `web/lib/aiSettings.ts`)
-   with a real managed store — Vercel Postgres, Neon, Supabase, or similar for run
-   records and encrypted provider settings; a real KMS (Vercel's own, or AWS
-   KMS/HashiCorp Vault) instead of the current locally-generated encryption key for
-   Settings. Both files are already small, self-contained modules with a narrow function
-   surface (`saveRun`/`loadRun`/`listRuns`, `saveAiSettings`/`loadAiSettings`) — the swap
-   is contained to their internals; no call site elsewhere in the app needs to change.
-2. **Replace the in-process SSE registries** with a real pub/sub — Redis (Upstash has a
-   Vercel-native integration) or Postgres `LISTEN`/`NOTIFY` — so a stream subscriber on
-   one function instance can see events published by a different instance.
-3. **Move the analysis engine off Vercel entirely** onto a persistent worker (a small
-   VM, Fly.io/Railway app, or container service) that the Vercel-hosted API enqueues jobs
-   to and polls/streams from — the same job-queue pattern any long-running-task SaaS
-   uses. `core/`'s engines don't need to change at all for this; only `web/lib/pipeline.ts`
-   and the SSE plumbing would be replaced with "enqueue a job, stream from the worker"
-   instead of "run in-process."
-4. **Drop Local Mode from the hosted deployment**, or gate it behind a "connect your own
-   machine as an agent" model (a small local relay process the hosted frontend talks to)
-   — not "browse the server's disk," ever, for a shared deployment.
-
-None of this is implemented in this pass — it would mean standing up real cloud
-infrastructure (a database, a queue, a worker host) this environment has no credentials
-for, and Part 9 of this handoff explicitly asks not to rewrite the existing architecture
-speculatively. What *is* done: `vercel.json` is configured correctly for what Vercel
-does support, the GitHub OAuth / Settings / repo-listing / results-viewing surfaces are
-already stateless-request-friendly and would need no further change once items 1–2 above
-exist, and this document exists so the next step is a scoped decision, not a surprise.
-
-## Environment variables (self-hosted or Vercel control-plane)
-
-See `web/.env.example` for the full, commented list — every variable there is optional;
-the app degrades honestly (never fabricates a result) when one is missing. In short:
-
-| Concern | Variable(s) | Required? |
-|---|---|---|
-| Local repo picker root | `REPO_ROOTS` | No — sensible default |
-| GitHub OAuth | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, `AUTH_SECRET` | No — GitHub Mode/features just stay disconnected |
-| AI provider (self-hosted fallback) | one of `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `OPENROUTER_API_KEY` | No — configurable from Settings instead |
-| Settings encryption | `SETTINGS_ENCRYPTION_KEY` | No — a local key is generated once if unset |
-| GitHub PR/Issue (self-hosted fallback) | `GITHUB_TOKEN`, `GITHUB_REPO_OWNER`, `GITHUB_REPO_NAME`, `GITHUB_BASE_BRANCH` | No — connect GitHub via OAuth instead |
+On this deployment, "browse for a repository" browses the *container's own* filesystem
+— which contains nothing but this app's own already-public source code (the container
+is single-tenant, running only RenderRight; there's no other user's data, no host
+secrets, nothing sensitive to expose). It's there so the demo can show the full Local
+Mode flow end-to-end, not because arbitrary-filesystem browsing is something a public
+multi-tenant product should ever expose generally — it categorically shouldn't, and
+doesn't need to for the one visitor actually using it at a time.

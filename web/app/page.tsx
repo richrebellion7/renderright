@@ -3,10 +3,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import useSWR from 'swr';
 import { FolderCog, Github, Loader2 } from 'lucide-react';
 import { TopBar } from '@/components/TopBar';
-import { RepositoryCard } from '@/components/RepositoryCard';
 import { FolderBrowser } from '@/components/FolderBrowser';
 import { GithubRepoPicker, type GithubRepositorySummary } from '@/components/GithubRepoPicker';
 import { ModeCard } from '@/components/ModeCard';
@@ -14,14 +12,12 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { RepositorySourceMode, RepositorySummary, UrlMode } from '@/lib/types';
 
-const fetcher = (url: string) => fetch(url).then((res) => res.json());
-
 export default function LandingPage() {
   const router = useRouter();
   const [mode, setMode] = useState<RepositorySourceMode | null>(null);
 
-  // Local mode state
-  const { data: repositories, isLoading } = useSWR<RepositorySummary[]>('/api/repositories', fetcher);
+  // Local mode state — the user explicitly browses and picks one folder; there is no
+  // auto-scanned list, no hardcoded repository, no recent-repositories memory (Part 1).
   const [selectedLocalRepo, setSelectedLocalRepo] = useState<RepositorySummary | null>(null);
   const [urlMode, setUrlMode] = useState<UrlMode>('local-dev');
 
@@ -113,35 +109,8 @@ export default function LandingPage() {
 
         {mode === 'local' && (
           <section className="space-y-4">
-            <h2 className="text-sm font-medium text-muted-foreground">2. Select a local repository</h2>
-
-            {isLoading && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" /> Scanning for local repositories…
-              </div>
-            )}
-            {!isLoading && repositories && repositories.length > 0 && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                {repositories.map((repository) => (
-                  <RepositoryCard
-                    key={repository.path}
-                    repository={repository}
-                    selected={repository.path === selectedLocalRepo?.path}
-                    onSelect={() => selectLocalRepo(repository)}
-                  />
-                ))}
-              </div>
-            )}
-
-            <details className="text-sm" open={!repositories || repositories.length === 0}>
-              <summary className="cursor-pointer select-none text-muted-foreground">
-                Browse for another folder
-              </summary>
-              <div className="mt-2">
-                <FolderBrowser onSelectRepository={selectLocalRepo} />
-              </div>
-            </details>
-
+            <h2 className="text-sm font-medium text-muted-foreground">2. Browse for a repository</h2>
+            <FolderBrowser onSelectRepository={selectLocalRepo} />
             {selectedLocalRepo && (
               <p className="text-sm text-foreground/80">
                 Selected: <span className="font-mono">{selectedLocalRepo.path}</span>

@@ -1,0 +1,5 @@
+# Shell scripts must keep LF line endings regardless of the checkout platform's git
+# autocrlf setting — a CRLF-mangled shebang line breaks execution inside the Linux-based
+# Docker image this repo builds (this project is developed on Windows).
+*.sh text eol=lf
+Dockerfile text eol=lf

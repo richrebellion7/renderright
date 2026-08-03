@@ -1,0 +1,38 @@
+# Fly.io deployment config — a persistent Fly Machine (a real, always-on VM, not a
+# serverless function), which is exactly what this product's Playwright + git-worktree +
+# multi-minute-pipeline + in-process-SSE architecture needs. See DEPLOYMENT.md.
+app = "renderright"
+primary_region = "iad"
+
+[build]
+
+[env]
+  NODE_ENV = "production"
+  NEXT_TELEMETRY_DISABLED = "1"
+  PORT = "3000"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+# Persists run history + AI-provider settings, and captured screenshots, across restarts
+# and redeploys — without these, every deploy would silently wipe web/data/ and
+# core/screenshots/ (see DEPLOYMENT.md's storage note). Two mounts because these are two
+# independent directories in the source tree, not one shared root; create both volumes
+# first with `fly volumes create renderright_web_data --size 1` and
+# `fly volumes create renderright_screenshots --size 1`.
+[[mounts]]
+  source = "renderright_web_data"
+  destination = "/app/web/data"
+
+[[mounts]]
+  source = "renderright_screenshots"
+  destination = "/app/core/screenshots"
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"
