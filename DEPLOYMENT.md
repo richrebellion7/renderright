@@ -42,9 +42,9 @@ fly auth login
 fly volumes create renderright_web_data --size 1 --region iad
 fly volumes create renderright_screenshots --size 1 --region iad
 
-# 3. Set secrets (all optional — see the table below; add only what you want configured
-#    at the infrastructure level rather than through the app's own Settings/OAuth UI)
+# 3. Set secrets (AUTH_SECRET and AUTH_URL are required in practice — see the table below)
 fly secrets set AUTH_SECRET="$(openssl rand -base64 33)"
+fly secrets set AUTH_URL="https://<your-app-name>.fly.dev"
 # fly secrets set AUTH_GITHUB_ID=... AUTH_GITHUB_SECRET=...   (after Part: GitHub OAuth setup, below)
 
 # 4. Deploy — builds the Dockerfile on Fly's remote builder, no local Docker needed
@@ -62,10 +62,15 @@ npm install -g @railway/cli
 railway login
 railway init
 railway up               # builds railway.json's Dockerfile config, deploys
-railway variables set AUTH_SECRET="$(openssl rand -base64 33)"
+railway domain            # generate a public *.up.railway.app URL first
+railway variables --set "AUTH_SECRET=$(openssl rand -base64 33)" --set "AUTH_URL=https://<your-generated-domain>"
 ```
 Add a persistent volume from Railway's dashboard (Service → Settings → Volumes),
-mounted at `/app/web/data` (and optionally a second at `/app/core/screenshots`).
+mounted at `/app/web/data`. Unlike Fly.io, **Railway allows only one volume per
+service** — mount it at `/app/web/data` (run history + BYOK settings) rather than
+`/app/core/screenshots`; screenshots won't survive a restart/redeploy on Railway. If
+that tradeoff matters for your deployment, use Fly.io instead, which supports both
+mounts from `fly.toml` as written.
 
 ## What each data directory is for, and why it must persist
 
@@ -87,6 +92,7 @@ app degrades honestly (never fabricates a result) when one is missing.
 | Concern | Variable(s) | Required? |
 |---|---|---|
 | Session signing | `AUTH_SECRET` | Yes, in practice — Auth.js needs this to sign session cookies even before GitHub is connected |
+| Canonical public URL | `AUTH_URL` | Yes, in practice — without it, Auth.js falls back to the internal `localhost:<PORT>` origin when building GitHub's OAuth authorize/callback URLs, which breaks the redirect on any host that isn't your own laptop. Set it to your real deployed URL, e.g. `https://renderright-production.up.railway.app`. `trustHost: true` alone (already set in `web/lib/auth.ts`) is not a substitute — it stops Auth.js from *rejecting* the proxied Host header, but doesn't fix what URL it constructs for the GitHub redirect. |
 | Local repo picker start path | `REPO_ROOTS` | No — defaults to a sensible path |
 | GitHub OAuth | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | No — GitHub Mode shows an honest "not configured" message until set |
 | AI provider (infra-level fallback) | one of `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `OPENROUTER_API_KEY` | No — configurable per-instance from the Settings page instead |
