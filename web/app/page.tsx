@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import useSWR from 'swr';
 import { FolderCog, Github, Loader2 } from 'lucide-react';
 import { TopBar } from '@/components/TopBar';
 import { LocalProjectPicker } from '@/components/LocalProjectPicker';
@@ -10,11 +11,14 @@ import { GithubRepoPicker, type GithubRepositorySummary } from '@/components/Git
 import { ModeCard } from '@/components/ModeCard';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import type { RepositorySourceMode, RepositorySummary, UrlMode } from '@/lib/types';
+import type { NativePickerStatus, RepositorySourceMode, RepositorySummary, UrlMode } from '@/lib/types';
+
+const fetcher = (url: string) => fetch(url).then((res) => res.json());
 
 export default function LandingPage() {
   const router = useRouter();
   const [mode, setMode] = useState<RepositorySourceMode | null>(null);
+  const { data: nativePickerStatus } = useSWR<NativePickerStatus>('/api/filesystem/native-picker-status', fetcher);
 
   // Local mode state — the user explicitly browses and picks one folder; there is no
   // auto-scanned list, no hardcoded repository, no recent-repositories memory (Part 1).
@@ -88,6 +92,12 @@ export default function LandingPage() {
               title="Local Development"
               description="Analyze a repository on this machine against a local dev server. No sign-in required."
               selected={mode === 'local'}
+              disabled={nativePickerStatus ? !nativePickerStatus.available : false}
+              disabledReason={
+                nativePickerStatus && !nativePickerStatus.available
+                  ? 'Not available on this deployment — no graphical desktop session to open a folder picker on. Use GitHub Repository mode instead.'
+                  : undefined
+              }
               onSelect={() => {
                 setMode('local');
                 setSelectedGithubRepo(null);
@@ -109,7 +119,7 @@ export default function LandingPage() {
 
         {mode === 'local' && (
           <section className="space-y-4">
-            <h2 className="text-sm font-medium text-muted-foreground">2. Select Project Folder</h2>
+            <h2 className="text-sm font-medium text-muted-foreground">2. Project Folder</h2>
             <LocalProjectPicker repository={selectedLocalRepo} onSelectRepository={selectLocalRepo} />
           </section>
         )}

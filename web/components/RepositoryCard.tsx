@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckCircle2, Eye, GitBranch, Layers } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Eye, GitBranch, Layers } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { RepositorySummary } from '@/lib/types';
@@ -17,7 +17,8 @@ const TIER_COPY: Record<RepositorySummary['capabilityTier'], { label: string; su
 };
 
 /** The selected-project display card for Local Development mode's project picker (Part
- * 1, v4 handoff) — purely informational; selection itself happens in the picker dialog. */
+ * 1, v5 handoff) — purely informational; selection itself happens via the native OS
+ * folder dialog, never inside this card. */
 export function RepositoryCard({ repository }: { repository: RepositorySummary }) {
   const tier = TIER_COPY[repository.capabilityTier];
   const isFullAnalysis = repository.capabilityTier === 'full-analysis';
@@ -34,10 +35,17 @@ export function RepositoryCard({ repository }: { repository: RepositorySummary }
         </div>
       </CardHeader>
       <CardContent className="space-y-2">
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <GitBranch className="h-3.5 w-3.5" />
-          {repository.currentBranch}
-        </p>
+        {repository.isGitRepository ? (
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <GitBranch className="h-3.5 w-3.5" />
+            {repository.currentBranch}
+          </p>
+        ) : (
+          <p className="flex items-center gap-1.5 text-xs text-warning">
+            <AlertTriangle className="h-3.5 w-3.5" />
+            Not a Git repository — pull request creation will be unavailable.
+          </p>
+        )}
         {repository.framework && (
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Layers className="h-3.5 w-3.5" />
@@ -47,7 +55,11 @@ export function RepositoryCard({ repository }: { repository: RepositorySummary }
         <p className="truncate text-xs text-muted-foreground" title={repository.path}>
           {repository.path}
         </p>
-        <p className="pt-1 text-sm text-foreground/80">{tier.summary}</p>
+        <p className="text-sm text-foreground/80">{tier.summary}</p>
+        <p className="flex items-center gap-1.5 pt-1 text-xs font-medium text-success">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          Ready for analysis
+        </p>
       </CardContent>
     </Card>
   );

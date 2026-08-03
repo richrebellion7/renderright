@@ -10,24 +10,32 @@ export function ModeCard({
   description,
   selected,
   onSelect,
+  disabled,
+  disabledReason,
 }: {
   icon: LucideIcon;
   title: string;
   description: string;
   selected: boolean;
   onSelect: () => void;
+  /** When set, the card can't be selected — used for Local Development mode on
+   * deployments with no graphical desktop session to open a native folder dialog on. */
+  disabled?: boolean;
+  disabledReason?: string;
 }) {
   return (
     <Card
       role="button"
-      tabIndex={0}
-      onClick={onSelect}
+      tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled}
+      onClick={disabled ? undefined : onSelect}
       onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') onSelect();
+        if (!disabled && (event.key === 'Enter' || event.key === ' ')) onSelect();
       }}
       className={cn(
-        'cursor-pointer transition-all hover:shadow-md',
-        selected && 'ring-2 ring-primary ring-offset-2 ring-offset-background',
+        'transition-all',
+        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:shadow-md',
+        selected && !disabled && 'ring-2 ring-primary ring-offset-2 ring-offset-background',
       )}
     >
       <CardHeader className="items-center pb-2 text-center">
@@ -36,6 +44,9 @@ export function ModeCard({
       </CardHeader>
       <CardContent>
         <p className="text-center text-sm text-muted-foreground">{description}</p>
+        {disabled && disabledReason && (
+          <p className="mt-2 text-center text-xs text-warning">{disabledReason}</p>
+        )}
       </CardContent>
     </Card>
   );
