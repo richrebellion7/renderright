@@ -2,19 +2,18 @@
 // deterministic engine is called exactly as built — this module only parameterizes,
 // persists, and streams; it never reinterprets any engine's output.
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import { runPipeline } from '@renderright/core/dist/orchestrator/stateMachine.js';
 import { generateGithubArtifact } from '@renderright/core/dist/engines/github/index.js';
 import { ROUTES } from '@renderright/core/dist/engines/screenshot/config.js';
 import type { TransitionLogEntry } from '@renderright/core/dist/orchestrator/runLogger.js';
-import { listLocalRepositories } from './repositories';
+import { describeRepository } from './localFilesystem';
 import { getRepositoryGithubRemote } from './gitRemote';
 import { detectGithubCapabilityTier } from './githubSession';
 import { recordTransition, registerRun, markRunDone, getRecordedTransitions } from './runRegistry';
 import { loadRun, saveRun } from './runStore';
 import { buildExecutiveSummary } from './executiveSummary';
 import type { RunRecord, StartAnalysisInput } from './types';
-
-export { listLocalRepositories };
 
 /** Splits a target URL into (origin, pathname) — the single-URL-mode route for a
  * repository the deterministic backend doesn't have resolvers built for. */
@@ -52,9 +51,10 @@ export async function startAnalysis(input: StartAnalysisInput, githubAccessToken
   let githubConfigOverrides: { token?: string; owner?: string; repo?: string };
 
   if (input.source === 'local') {
-    const repositories = listLocalRepositories();
-    const repository = repositories.find((candidate) => candidate.path === input.repositoryPath);
-    const isFullAnalysis = repository?.capabilityTier === 'full-analysis';
+    // Describes exactly the one path the user explicitly picked via the folder browser
+    // — no scanning, no repository list to search (Part 1 of the v3 handoff).
+    const repository = describeRepository(input.repositoryPath, basename(input.repositoryPath));
+    const isFullAnalysis = repository.capabilityTier === 'full-analysis';
     captureOptions = captureOptionsFor(isFullAnalysis, input.targetUrl);
 
     const githubRemote = getRepositoryGithubRemote(input.repositoryPath);
@@ -67,7 +67,7 @@ export async function startAnalysis(input: StartAnalysisInput, githubAccessToken
       createdAt: new Date().toISOString(),
       source: 'local',
       repositoryPath: input.repositoryPath,
-      repositoryName: repository?.name ?? input.repositoryPath,
+      repositoryName: repository.name,
       targetUrl: input.targetUrl,
       urlMode: input.urlMode,
       status: 'running',

@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+core/dist
+core/logs
+core/screenshots
+core/.verify-worktrees
+core/.pr-worktrees
+web/.next
+web/data/runs/*.json
+web/data/settings
+web/.env.local
+web/.env*.local
+.env
+.env.local
+*.log

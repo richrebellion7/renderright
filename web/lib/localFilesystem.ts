@@ -67,38 +67,6 @@ export function describeRepository(path: string, name: string): RepositorySummar
   };
 }
 
-/** REPO_ROOTS' immediate git-repository children — the "quick picks" shown up front,
- * unchanged in spirit from v1. The folder browser (browseDirectory below) is what
- * replaces the old single-card, demo-only experience for finding anything else. */
-export function listLocalRepositories(): RepositorySummary[] {
-  const summaries: RepositorySummary[] = [];
-
-  for (const root of getConfiguredRoots()) {
-    if (!existsSync(root)) continue;
-
-    let entries: string[];
-    try {
-      entries = readdirSync(root);
-    } catch {
-      continue;
-    }
-
-    for (const entry of entries) {
-      const candidatePath = join(root, entry);
-      let isDirectory = false;
-      try {
-        isDirectory = statSync(candidatePath).isDirectory();
-      } catch {
-        continue;
-      }
-      if (!isDirectory || !isGitRepository(candidatePath)) continue;
-      summaries.push(describeRepository(candidatePath, entry));
-    }
-  }
-
-  return summaries;
-}
-
 export interface DirectoryEntry {
   name: string;
   path: string;
