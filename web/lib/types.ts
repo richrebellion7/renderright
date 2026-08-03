@@ -51,7 +51,29 @@ export interface RepositorySummary {
   capabilityTier: 'full-analysis' | 'visual-detection-only';
   /** A sensible pre-fill guess for the Local Development Server URL field, when one is possible. */
   suggestedLocalUrl?: string;
+  /** Best-effort detected frontend framework (Next.js, Vue, React, ...) shown on the
+   * repository card. Undefined when package.json exists but no known framework matched —
+   * that's not a validation failure, just nothing to label. */
+  framework?: string;
 }
+
+export type ProjectValidationFailureReason = 'not-found' | 'not-git' | 'not-frontend';
+
+export interface ProjectValidationFailure {
+  ok: false;
+  reason: ProjectValidationFailureReason;
+  message: string;
+}
+
+export interface ProjectValidationSuccess {
+  ok: true;
+  repository: RepositorySummary;
+}
+
+/** The result of validating a folder the user picked in Local Development mode's project
+ * picker (Part 1, v4 handoff): must exist, be a Git repository, and contain a package.json
+ * before it becomes a selectable repository. */
+export type ProjectValidationResult = ProjectValidationSuccess | ProjectValidationFailure;
 
 export type UrlMode = 'local-dev' | 'deployed';
 

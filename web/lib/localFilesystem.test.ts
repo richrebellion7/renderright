@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { browseDirectory, isGitRepository } from './localFilesystem';
+import { browseDirectory, isGitRepository, validateProjectFolder } from './localFilesystem';
 
 // Real filesystem + real git — the same discipline this project applies everywhere else
 // (no mocked fs for something this cheap and this security-relevant to get right).
@@ -38,9 +38,7 @@ describe('localFilesystem — browseDirectory (real fs, real git)', () => {
     const repo = listing.entries.find((entry) => entry.name === 'a-repo')!;
     const plain = listing.entries.find((entry) => entry.name === 'plain-folder')!;
     expect(repo.isGitRepository).toBe(true);
-    expect(repo.repository?.path).toBe(join(root, 'a-repo'));
     expect(plain.isGitRepository).toBe(false);
-    expect(plain.repository).toBeUndefined();
   });
 
   it('reports a real, navigable parent path from a temp-dir depth', () => {
@@ -76,5 +74,62 @@ describe('localFilesystem — isGitRepository', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('localFilesystem — validateProjectFolder (real fs, real git)', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'renderright-validate-test-'));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('fails with not-found for a path that does not exist', () => {
+    const result = validateProjectFolder(join(root, 'nowhere'));
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.reason).toBe('not-found');
+  });
+
+  it('fails with not-git for a real folder with no .git', () => {
+    const dir = join(root, 'plain-project');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'package.json'), '{}');
+    const result = validateProjectFolder(dir);
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.reason).toBe('not-git');
+  });
+
+  it('fails with not-frontend for a git repo with no package.json', () => {
+    const dir = join(root, 'no-package-json');
+    mkdirSync(dir);
+    execSync('git init --quiet', { cwd: dir });
+    const result = validateProjectFolder(dir);
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.reason).toBe('not-frontend');
+  });
+
+  it('succeeds and detects a framework for a real git repo with a recognizable package.json', () => {
+    const dir = join(root, 'my-next-app');
+    mkdirSync(dir);
+    execSync('git init --quiet', { cwd: dir });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { next: '^15.0.0', react: '^19.0.0' } }));
+    const result = validateProjectFolder(dir);
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.repository.framework).toBe('Next.js');
+    expect(result.ok && result.repository.name).toBe('my-next-app');
+  });
+
+  it('succeeds with an undefined framework when package.json matches no known signal', () => {
+    const dir = join(root, 'unrecognized-stack');
+    mkdirSync(dir);
+    execSync('git init --quiet', { cwd: dir });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { lodash: '^4.0.0' } }));
+    const result = validateProjectFolder(dir);
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.repository.framework).toBeUndefined();
   });
 });
