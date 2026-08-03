@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import useSWR from 'swr';
-import { FolderCog, Github, Loader2 } from 'lucide-react';
+import { Cloud, FolderCog, Github, Loader2 } from 'lucide-react';
 import { TopBar } from '@/components/TopBar';
 import { LocalProjectPicker } from '@/components/LocalProjectPicker';
 import { GithubRepoPicker, type GithubRepositorySummary } from '@/components/GithubRepoPicker';
@@ -72,7 +72,15 @@ export default function LandingPage() {
       <TopBar />
       <main className="container max-w-4xl space-y-10 py-16">
         <div className="space-y-3 text-center">
-          <h1 className="text-3xl font-semibold tracking-tight">RenderRight</h1>
+          <div className="flex items-center justify-center gap-2">
+            <h1 className="text-3xl font-semibold tracking-tight">RenderRight</h1>
+            {nativePickerStatus && !nativePickerStatus.available && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                <Cloud className="h-3 w-3" />
+                Cloud
+              </span>
+            )}
+          </div>
           <p className="text-muted-foreground">Deterministic visual-bug detection and repair, made visible.</p>
           <p className="text-xs text-muted-foreground">
             Detection, repair, and verification work out of the box. GitHub and an AI provider are both optional —
@@ -90,14 +98,8 @@ export default function LandingPage() {
             <ModeCard
               icon={FolderCog}
               title="Local Development"
-              description="Analyze a repository on this machine against a local dev server. No sign-in required."
+              description="Runs on your own machine — your real working copy, your local dev server, real git operations."
               selected={mode === 'local'}
-              disabled={nativePickerStatus ? !nativePickerStatus.available : false}
-              disabledReason={
-                nativePickerStatus && !nativePickerStatus.available
-                  ? 'Not available on this deployment — no graphical desktop session to open a folder picker on. Use GitHub Repository mode instead.'
-                  : undefined
-              }
               onSelect={() => {
                 setMode('local');
                 setSelectedGithubRepo(null);
@@ -120,7 +122,11 @@ export default function LandingPage() {
         {mode === 'local' && (
           <section className="space-y-4">
             <h2 className="text-sm font-medium text-muted-foreground">2. Project Folder</h2>
-            <LocalProjectPicker repository={selectedLocalRepo} onSelectRepository={selectLocalRepo} />
+            <LocalProjectPicker
+              repository={selectedLocalRepo}
+              onSelectRepository={selectLocalRepo}
+              nativePickerAvailable={nativePickerStatus?.available}
+            />
           </section>
         )}
 
