@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FolderCog, Github, Loader2 } from 'lucide-react';
 import { TopBar } from '@/components/TopBar';
-import { FolderBrowser } from '@/components/FolderBrowser';
+import { LocalProjectPicker } from '@/components/LocalProjectPicker';
 import { GithubRepoPicker, type GithubRepositorySummary } from '@/components/GithubRepoPicker';
 import { ModeCard } from '@/components/ModeCard';
 import { Button } from '@/components/ui/button';
@@ -109,13 +109,8 @@ export default function LandingPage() {
 
         {mode === 'local' && (
           <section className="space-y-4">
-            <h2 className="text-sm font-medium text-muted-foreground">2. Browse for a repository</h2>
-            <FolderBrowser onSelectRepository={selectLocalRepo} />
-            {selectedLocalRepo && (
-              <p className="text-sm text-foreground/80">
-                Selected: <span className="font-mono">{selectedLocalRepo.path}</span>
-              </p>
-            )}
+            <h2 className="text-sm font-medium text-muted-foreground">2. Select Project Folder</h2>
+            <LocalProjectPicker repository={selectedLocalRepo} onSelectRepository={selectLocalRepo} />
           </section>
         )}
 
