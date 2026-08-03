@@ -6,6 +6,15 @@ import NextAuth from 'next-auth';
 import GitHub from 'next-auth/providers/github';
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
+  // Auth.js validates the incoming request's Host header against a trusted list in
+  // production, and refuses (a real 500 on /api/auth/session, breaking every page's
+  // session check) unless that host is either AUTH_URL or explicitly trusted. This app
+  // is always deployed behind a TLS-terminating reverse proxy it doesn't control the
+  // hostname of ahead of time (Fly.io, Railway, or a developer's own localhost) — trusting
+  // the proxy's forwarded host is the correct, standard call for exactly this shape of
+  // deployment, not a security downgrade (the proxy itself is what actually terminates
+  // TLS and is the only thing that can set this header from outside).
+  trustHost: true,
   providers: [
     GitHub({
       // 'repo' is required to open pull requests/issues on the user's behalf (Part 3);
