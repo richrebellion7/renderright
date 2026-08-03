@@ -14,7 +14,7 @@ import { DesignRecommendationCard } from '@/components/DesignRecommendationCard'
 import { ImplementDialog } from '@/components/ImplementDialog';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import type { DesignRecommendation, RunRecord } from '@/lib/types';
+import type { AiSettingsStatus, DesignRecommendation, RunRecord } from '@/lib/types';
 
 const fetcher = (url: string) => fetch(url).then((res) => res.json());
 
@@ -27,6 +27,7 @@ export default function ResultsPage({ params }: { params: Promise<{ runId: strin
   const [confirmingPr, setConfirmingPr] = useState(false);
 
   const { data: record, mutate } = useSWR<RunRecord>(`/api/analyze/${runId}/result`, fetcher);
+  const { data: aiStatus } = useSWR<AiSettingsStatus>('/api/settings/ai', fetcher);
 
   async function handleCreatePr() {
     setCreatingPr(true);
@@ -170,12 +171,23 @@ export default function ResultsPage({ params }: { params: Promise<{ runId: strin
               <div className="rounded-lg border border-border p-6 text-center">
                 <p className="mb-3 text-sm text-muted-foreground">
                   Get expert subjective feedback on spacing, typography, hierarchy, consistency, and visual balance —
-                  five real, category-scoped reviews from Claude, grounded in this run&apos;s actual screenshots.
+                  five real, category-scoped reviews from your configured AI provider, grounded in this run&apos;s
+                  actual screenshots.
                 </p>
-                <Button onClick={handleStartDesignReview} disabled={startingDesignReview}>
-                  {startingDesignReview && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Run Design Review
-                </Button>
+                {aiStatus && !aiStatus.configured ? (
+                  <p className="text-sm text-muted-foreground">
+                    No AI provider has been configured.{' '}
+                    <Link href="/settings" className="text-primary underline">
+                      Connect one in Settings
+                    </Link>{' '}
+                    to use Design Review — everything else in RenderRight works without it.
+                  </p>
+                ) : (
+                  <Button onClick={handleStartDesignReview} disabled={startingDesignReview}>
+                    {startingDesignReview && <Loader2 className="h-4 w-4 animate-spin" />}
+                    Run Design Review
+                  </Button>
+                )}
               </div>
             )}
             {record.designReviewStatus === 'running' && (

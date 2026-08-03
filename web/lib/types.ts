@@ -10,6 +10,7 @@ import type {
   DesignReviewCategoryEvent,
 } from '@renderright/core/dist/engines/designReview/types.js';
 import type { ImplementOutcome } from '@renderright/core/dist/engines/designReview/implement.js';
+import type { AiProviderId } from '@renderright/core/dist/engines/designReview/providers/types.js';
 
 export type {
   RunSummary,
@@ -21,7 +22,17 @@ export type {
   RunCapture,
   DesignReviewCategoryEvent,
   ImplementOutcome,
+  AiProviderId,
 };
+
+/** The Settings page's own view of provider state — never includes the real key
+ * (Part 5 of the v2 handoff: the app never re-displays a stored secret). */
+export interface AiSettingsStatus {
+  configured: boolean;
+  provider?: AiProviderId;
+  model?: string;
+  apiKeyLastFour?: string;
+}
 
 /** One locally-checked-out git repository the picker can offer (Section 3/10). */
 export interface RepositorySummary {
@@ -44,11 +55,14 @@ export interface RepositorySummary {
 
 export type UrlMode = 'local-dev' | 'deployed';
 
-export interface StartAnalysisInput {
-  repositoryPath: string;
-  targetUrl: string;
-  urlMode: UrlMode;
-}
+/** The two first-class ways to select a repository (Part 1 of the v2 handoff) — the
+ * deterministic pipeline itself never branches on this; it only changes how the
+ * repository/target-URL step is populated and where PR/Issue ownership comes from. */
+export type RepositorySourceMode = 'local' | 'github';
+
+export type StartAnalysisInput =
+  | { source: 'local'; repositoryPath: string; targetUrl: string; urlMode: UrlMode }
+  | { source: 'github'; githubOwner: string; githubRepoName: string; githubDefaultBranch: string; targetUrl: string };
 
 /** The deterministic, non-AI Overall UI Health Score (Additional Product Requirement #1). */
 export interface HealthScore {
@@ -87,7 +101,14 @@ export interface ImplementRecord {
 export interface RunRecord {
   runId: string;
   createdAt: string;
-  repositoryPath: string;
+  source: RepositorySourceMode;
+  /** Populated for source: 'local' only. */
+  repositoryPath?: string;
+  /** Populated for source: 'github' only — the repository/website relationship is
+   * displayed plainly (Part 2 of the v2 handoff); RenderRight never attempts to verify
+   * that targetUrl is genuinely this repository's deployment. */
+  githubOwner?: string;
+  githubRepoName?: string;
   repositoryName: string;
   targetUrl: string;
   urlMode: UrlMode;

@@ -1,10 +1,11 @@
 // Web-layer wiring for the Design Review Engine (Phase 3) — mirrors pipeline.ts's
 // pattern exactly: start the real engine in the background, stream its real events via
 // a registry, persist the final recommendations once all 5 categories complete.
-import { runDesignReview, MissingClaudeConfigError } from '@renderright/core/dist/engines/designReview/index.js';
+import { runDesignReview } from '@renderright/core/dist/engines/designReview/index.js';
 import type { DesignReviewCategoryEvent } from '@renderright/core/dist/engines/designReview/types.js';
 import { extractBaselineCaptures } from './extractCaptures';
 import { registerDesignReview, recordDesignReviewEvent, markDesignReviewDone } from './designReviewRegistry';
+import { resolveAiProvider } from './aiSettings';
 import { loadRun, saveRun } from './runStore';
 import type { RunRecord } from './types';
 
@@ -32,11 +33,25 @@ export function startDesignReview(runId: string): void {
   const running: RunRecord = { ...record, designReviewStatus: 'running' };
   saveRun(running);
 
+  const provider = resolveAiProvider();
+  if (!provider) {
+    // No fabricated call, no thrown error to catch — plain product language (Part 5/6):
+    // the honest, deterministic outcome when nothing has been configured yet.
+    saveRun({
+      ...running,
+      designReviewStatus: 'complete',
+      designRecommendations: [],
+      designReviewError: 'No AI provider has been configured. Connect one from Settings to run Design Review.',
+    });
+    markDesignReviewDone(runId);
+    return;
+  }
+
   const onEvent = (event: DesignReviewCategoryEvent): void => {
     recordDesignReviewEvent(runId, event);
   };
 
-  void runDesignReview(captures, record.verifiedRepairs, onEvent)
+  void runDesignReview(captures, record.verifiedRepairs, provider, onEvent)
     .then((recommendations) => {
       const current = loadRun(runId) ?? running;
       saveRun({ ...current, designReviewStatus: 'complete', designRecommendations: recommendations });
@@ -44,12 +59,7 @@ export function startDesignReview(runId: string): void {
     })
     .catch((error: unknown) => {
       const current = loadRun(runId) ?? running;
-      const designReviewError =
-        error instanceof MissingClaudeConfigError
-          ? error.message
-          : error instanceof Error
-            ? error.message
-            : String(error);
+      const designReviewError = error instanceof Error ? error.message : String(error);
       saveRun({ ...current, designReviewStatus: 'complete', designRecommendations: [], designReviewError });
       markDesignReviewDone(runId);
     });
