@@ -34,11 +34,16 @@ export interface AiSettingsStatus {
   apiKeyLastFour?: string;
 }
 
-/** One locally-checked-out git repository the picker can offer (Section 3/10). */
+/** One local project folder the native picker can offer (Section 3/10). */
 export interface RepositorySummary {
   name: string;
   path: string;
-  currentBranch: string;
+  /** False when the folder has no .git — still a perfectly analyzable project (Part 1,
+   * v5 handoff), just one where PR creation and branch detection aren't possible. */
+  isGitRepository: boolean;
+  /** Null exactly when isGitRepository is false — there is no meaningful "current
+   * branch" for a folder that isn't a git repository at all. */
+  currentBranch: string | null;
   /**
    * 'full-analysis': the backend's deterministic Code Intelligence/Repair resolvers and
    * strategies genuinely recognize this repository's file structure — the complete
@@ -57,7 +62,10 @@ export interface RepositorySummary {
   framework?: string;
 }
 
-export type ProjectValidationFailureReason = 'not-found' | 'not-git' | 'not-frontend';
+/** 'not-git' is deliberately not a failure reason — a folder with no .git is still a
+ * valid, analyzable selection (Part 1, v5 handoff); see RepositorySummary.isGitRepository
+ * for how that's surfaced instead, as an advisory note rather than a rejection. */
+export type ProjectValidationFailureReason = 'not-found' | 'not-frontend';
 
 export interface ProjectValidationFailure {
   ok: false;
@@ -74,6 +82,15 @@ export interface ProjectValidationSuccess {
  * picker (Part 1, v4 handoff): must exist, be a Git repository, and contain a package.json
  * before it becomes a selectable repository. */
 export type ProjectValidationResult = ProjectValidationSuccess | ProjectValidationFailure;
+
+/** Whether this deployment's server process can open a native OS folder dialog at all —
+ * gates Local Development mode itself (Part 1, v5 handoff). False on any headless cloud
+ * deployment (Railway, Fly.io) with no graphical desktop session; GitHub Repository mode
+ * is the intended way to use this app there instead. */
+export interface NativePickerStatus {
+  available: boolean;
+  reason?: string;
+}
 
 export type UrlMode = 'local-dev' | 'deployed';
 

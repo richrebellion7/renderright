@@ -93,7 +93,6 @@ app degrades honestly (never fabricates a result) when one is missing.
 |---|---|---|
 | Session signing | `AUTH_SECRET` | Yes, in practice — Auth.js needs this to sign session cookies even before GitHub is connected |
 | Canonical public URL | `AUTH_URL` | Yes, in practice — without it, Auth.js falls back to the internal `localhost:<PORT>` origin when building GitHub's OAuth authorize/callback URLs, which breaks the redirect on any host that isn't your own laptop. Set it to your real deployed URL, e.g. `https://renderright-production.up.railway.app`. `trustHost: true` alone (already set in `web/lib/auth.ts`) is not a substitute — it stops Auth.js from *rejecting* the proxied Host header, but doesn't fix what URL it constructs for the GitHub redirect. |
-| Local repo picker start path | `REPO_ROOTS` | No — defaults to a sensible path |
 | GitHub OAuth | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | No — GitHub Mode shows an honest "not configured" message until set |
 | AI provider (infra-level fallback) | one of `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `OPENROUTER_API_KEY` | No — configurable per-instance from the Settings page instead |
 | Settings encryption | `SETTINGS_ENCRYPTION_KEY` | No — a local key is generated once and persisted to the volume if unset |
@@ -128,11 +127,15 @@ but because its serverless Functions are structurally the wrong tool for this wo
    Playwright) commonly takes 30–90+ seconds each; a full run is several minutes.
    Vercel Functions cap duration (10s/60s by default, up to 800s only on Pro/Enterprise
    with Fluid Compute explicitly enabled) — not a guarantee for a larger repository.
-2. **Local Mode's folder browser is a security boundary, not a timing problem.** On any
-   shared, multi-tenant deployment, "browse the server's filesystem" would let a visitor
-   enumerate whatever's on that container. It's only safe when the person browsing is
-   the person who owns the machine — which is exactly why this deployment's Local Mode
-   browses its *own* bundled checkout (see below), never a real user's machine.
+2. **Local Development mode only exists on a machine with a real desktop.** "Browse for
+   Project" asks the server process to open a *native* OS folder dialog on its own
+   desktop (Windows/macOS directly, Linux via zenity/kdialog on a real X11/Wayland
+   session) — the only way to get a real absolute filesystem path back, since no browser
+   API will ever hand a web page one. That only makes sense when the server and the
+   user are the same person on the same machine. A shared cloud container has no
+   desktop session to open a window on at all, so Local Development mode is
+   automatically detected as unavailable there and disabled with an explanation (see
+   below) — GitHub Repository mode is the intended way to use a cloud-deployed instance.
 3. **In-process SSE registries** (`runRegistry.ts`, `designReviewRegistry.ts`) need the
    request that starts a run and the request that streams it to land on the same
    process. Vercel spreads concurrent requests across many stateless instances with no
@@ -146,12 +149,23 @@ but it's a real project (managed DB, real pub/sub, a job queue) — not somethin
 on speculatively without needing it. `vercel.json` remains in this repo, configured
 correctly for what Vercel *does* support, in case that split is ever pursued.
 
-## A note on Local Mode's folder browser in the public deployment
+## Local Development mode on a cloud deployment
 
-On this deployment, "browse for a repository" browses the *container's own* filesystem
-— which contains nothing but this app's own already-public source code (the container
-is single-tenant, running only RenderRight; there's no other user's data, no host
-secrets, nothing sensitive to expose). It's there so the demo can show the full Local
-Mode flow end-to-end, not because arbitrary-filesystem browsing is something a public
-multi-tenant product should ever expose generally — it categorically shouldn't, and
-doesn't need to for the one visitor actually using it at a time.
+Local Development and GitHub Repository are intentionally separate execution modes with
+different intended environments:
+
+- **Local Development** is for running RenderRight on your own machine — `npm run dev`
+  in a real terminal with a real desktop. "Browse for Project" opens a real native OS
+  folder dialog on that same machine and analyzes your actual working copy in place; no
+  files are ever uploaded anywhere.
+- **GitHub Repository** is for a cloud deployment. It authenticates via OAuth, clones
+  the repository you pick server-side, analyzes that clone, and can open real pull
+  requests back to it.
+
+A headless cloud container (Railway, Fly.io, any VM with no graphical session) has
+nothing for a native folder dialog to open a window on, so `GET
+/api/filesystem/native-picker-status` reports it unavailable and the landing page
+disables the Local Development card with an explanation rather than offering a button
+that could only ever fail. This is a deliberate scope boundary, not a missing feature —
+RenderRight doesn't upload or run arbitrary visitor-supplied projects on shared cloud
+infrastructure.
