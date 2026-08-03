@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { signIn, useSession } from 'next-auth/react';
 import useSWR from 'swr';
-import { Github, Loader2, Lock, Search } from 'lucide-react';
+import { AlertTriangle, Github, Loader2, Lock, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 
@@ -18,6 +18,11 @@ export interface GithubRepositorySummary {
   updatedAt: string | null;
 }
 
+interface GithubSessionStatus {
+  connected: boolean;
+  oauthConfigured: boolean;
+}
+
 /**
  * GitHub Mode's repository step (Part 1 of the v2 handoff): sign in, then pick from the
  * authenticated account's real repositories — never a typed owner/repo, never a token.
@@ -28,6 +33,7 @@ export function GithubRepoPicker({
   onSelectRepository: (repository: GithubRepositorySummary) => void;
 }) {
   const { data: session, status } = useSession();
+  const { data: githubStatus } = useSWR<GithubSessionStatus>('/api/github/session', fetcher);
   const [query, setQuery] = useState('');
   const [selectedFullName, setSelectedFullName] = useState<string | null>(null);
 
@@ -36,10 +42,23 @@ export function GithubRepoPicker({
     fetcher,
   );
 
-  if (status === 'loading') {
+  if (status === 'loading' || !githubStatus) {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" /> Checking GitHub connection…
+      </div>
+    );
+  }
+
+  if (!githubStatus.oauthConfigured) {
+    return (
+      <div className="rounded-lg border border-warning/30 bg-warning/5 p-6 text-center">
+        <AlertTriangle className="mx-auto mb-3 h-8 w-8 text-warning" />
+        <p className="mb-1 text-sm font-medium">GitHub sign-in isn&apos;t set up on this server yet.</p>
+        <p className="text-sm text-muted-foreground">
+          Whoever runs this RenderRight instance needs to connect a GitHub OAuth App before anyone can sign in here.
+          Local Development mode doesn&apos;t need this — it works right now with no sign-in at all.
+        </p>
       </div>
     );
   }
