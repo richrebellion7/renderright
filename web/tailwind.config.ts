@@ -1,4 +1,5 @@
 import type { Config } from 'tailwindcss';
+import tailwindcssAnimate from 'tailwindcss-animate';
 
 // Design language (Section 4/13 of the v1 handoff): neutral palette, single accent
 // color, generous whitespace, rounded-md/rounded-lg corners, subtle shadows, no
@@ -84,7 +85,7 @@ const config: Config = {
       },
     },
   },
-  plugins: [require('tailwindcss-animate')],
+  plugins: [tailwindcssAnimate],
 };
 
 export default config;
